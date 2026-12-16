@@ -1,25 +1,37 @@
-import { Plugin, MarkdownRenderChild, Menu, Notice, Platform, normalizePath, parseYaml } from "obsidian";
+import { Plugin, MarkdownRenderChild, Menu, Notice, Platform, normalizePath, parseYaml, setIcon, TFile } from "obsidian";
 import "./styles.css";
-import { buildTasks, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml } from "./model.js";
+import { buildTasks, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml, toDate, parseDuration } from "./model.js";
 import { filterTasks, sortTasks, allTags } from "./arrange.js";
 import { nameColors } from "./tree-colors.js";
-import { tagColor, TAG_ICON_D } from "./timeline.js";
-import { THEMES, DEFAULT_THEME, themeList, getTheme, schemeOf, customCssTemplate, installThemeStyles } from "./themes.js";
+import { tagColor, TAG_ICON_D, makeAxis, PPD, DAY } from "./timeline.js";
+import { THEMES, DEFAULT_THEME, themeList, themeName, getTheme, schemeOf, customCssTemplate, installThemeStyles } from "./themes.js";
 import { h, svgNode } from "./dom.js";
 import { openDialog } from "./dialog.js";
 import { renderHelp, renderAbout, renderCredits } from "./help.js";
 import { createVisualEditor, pathFromId } from "./visual.js";
 import { createCodeEditor } from "./codeeditor.js";
 import { drawChart } from "./chart.js";
-import { buildColumns, matchColumn, resolveLayout, mergeSaved, visibleColumns, moveStep, moveToVisibleSlot, humanize, sortValue } from "./columns.js";
+import { buildColumns, matchColumn, resolveLayout, visibleColumns, moveStep, moveToVisibleSlot, humanize, sortValue } from "./columns.js";
 import { layoutChart, buildImageSvg, buildPrintPages, buildPrintHtml, buildCsv, exportFileName, printDesignWidth, estimate, FONT } from "./export.js";
+import { t, fmtDate, setLocale, resolveLocale } from "./i18n.js";
+import { holidayMap, parseCompanyHolidays } from "./holidays.js";
+import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
+import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
+import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting } from "./settings.js";
 
-const SCALE_LABELS = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
-const MODE_LABELS = [["planned", "Plan"], ["actual", "Actual"], ["both", "Both"]];
-
+const SCALES = ["day", "week", "month", "year"];
+const MODES = [["planned", "tb.planned"], ["actual", "tb.actual"], ["both", "tb.both"]];
 const DEFAULT_OUTPUT = { orientation: "landscape", theme: "light", title: true, legend: true, toVault: false };
+const FENCE_LANGS = ["gantt", "epq-gantt", "gantt-enhanced"];
+const FENCE_RE = /^((?:[ \t]*>[ \t]?)*)([ \t]*)(`{3,}|~{3,})\s*([\w-]+)?\s*$/;
+const MAX_VIEWS = 500;
+const MAX_HISTORY = 100;
+const SWATCHES = ["#e5484d", "#f76b15", "#ffb224", "#46a758", "#12a594", "#0091ff", "#3e63dd", "#8e4ec6", "#d6409f", "#8d8d8d"];
 
 let blockCounter = 0;
+
+const isoDate = (d) => d.toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(+d + n * DAY);
 
 // Parse an SVG string into a node of `doc` (also checks it is well-formed).
 function parseSvg(doc, text) {
@@ -29,25 +41,76 @@ function parseSvg(doc, text) {
 }
 
 // ---- Hover tooltip -----------------------------------------------------------------------
-const fmtDate = (d) =>
-  d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
-
+const fmtTip = (d) => (d ? fmtDate(d, "ymdw") : null);
 const dayCount = (a, b) => Math.round((b - a) / 86400000) + 1;
 
 function rangeText(start, end, today) {
   if (!start) return null;
-  if (!end || +end === +start) return fmtDate(start);
+  if (!end || +end === +start) return fmtTip(start);
   const days = dayCount(start, end);
-  const endText = +end === +today ? "today" : fmtDate(end);
-  return `${fmtDate(start)} – ${endText} (${days} day${days === 1 ? "" : "s"})`;
+  const endText = +end === +today ? t("tip.todayWord") : fmtDate(end, start.getUTCFullYear() === end.getUTCFullYear() ? "mdw" : "ymdw");
+  return `${fmtTip(start)} – ${endText} (${t(days === 1 ? "tip.days" : "tip.daysPl", { n: days })})`;
+}
+
+// A plan/fact range as written ([start], [start, end] or [start, 5d]) -> { start, end } like the model reads it.
+function resolveRange(r, { open = false, today } = {}) {
+  const start = toDate(r[0]);
+  if (!start) return null;
+  let end = null;
+  if (r[1] != null && r[1] !== "") {
+    const n = parseDuration(r[1]);
+    end = n ? addDays(start, n - 1) : toDate(r[1]);
+  }
+  if (!end) end = open ? today : start;
+  return end < start ? { start: end, end: start } : { start, end };
+}
+
+// Where a task's drawn segment (sorted) comes from in its written ranges (as written).
+function rawIndex(ranges, seg, { fact, today }) {
+  return ranges.findIndex((r, i) => {
+    const open = fact && i === ranges.length - 1 && (r[1] == null || r[1] === "");
+    const x = resolveRange(r, { open, today });
+    return x && +x.start === +seg.start && (seg.open ? open : +x.end === +seg.end);
+  });
+}
+
+// Shift a written range by whole days, keeping how it was written (a duration stays a duration).
+function shiftRange(r, dS, dE, { open, today }) {
+  const cur = resolveRange(r, { open, today });
+  const ns = addDays(cur.start, dS);
+  if (open) return [isoDate(ns)];
+  const ne = addDays(cur.end, dE);
+  const second = r[1];
+  if (second == null || second === "") return +ns === +ne ? [isoDate(ns)] : [isoDate(ns), isoDate(ne)];
+  const dur = parseDuration(second);
+  if (dur) {
+    if (dS === dE) return [isoDate(ns), second];
+    const len = Math.round((ne - ns) / DAY) + 1;
+    return [isoDate(ns), /w/i.test(second) && len % 7 === 0 ? `${len / 7}w` : `${len}d`];
+  }
+  return [isoDate(ns), isoDate(ne)];
+}
+
+// Find a row object inside a tree: { list, index }.
+function locate(rows, target) {
+  const walk = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] === target) return { list, index: i };
+      const hit = walk(list[i].children);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(rows);
 }
 
 class GanttBlock extends MarkdownRenderChild {
-  constructor(containerEl, source, plugin, ctx) {
+  constructor(containerEl, source, plugin, ctx, lang) {
     super(containerEl);
     this.source = source;
     this.plugin = plugin;
     this.ctx = ctx;
+    this.lang = lang;
     this.dead = false;
     this.id = `epq-gantt-${++blockCounter}`;
   }
@@ -55,9 +118,8 @@ class GanttBlock extends MarkdownRenderChild {
   onload() {
     this.plugin.blocks.add(this);
     this.render();
-    this.registerDomEvent(document, "fullscreenchange", () => this.onFullChange());
     this.registerDomEvent(document, "keydown", (e) => {
-      if (e.key === "Escape" && this.blockEl?.classList.contains("is-expanded")) this.setExpanded(false);
+      if (e.key === "Escape" && this.isFull() && !e.defaultPrevented) this.setExpanded(false);
     });
   }
 
@@ -66,43 +128,58 @@ class GanttBlock extends MarkdownRenderChild {
     this.plugin.blocks.delete(this);
     this.closePopover();
     this.disposePrintFrame();
-    if (this.blockEl && document.fullscreenElement === this.blockEl) document.exitFullscreen?.();
+    this.collapseExpanded();
   }
 
+  // ---- Full screen: the block is moved over the whole Obsidian window, so menus, dialogs and editing all work ----
   isFull() {
-    return !!this.blockEl && (document.fullscreenElement === this.blockEl || this.blockEl.classList.contains("is-expanded"));
+    return !!this.blockEl?.classList.contains("is-expanded");
   }
 
-  async toggleFullscreen() {
-    if (!this.blockEl) return;
-    if (this.isFull()) {
-      if (document.fullscreenElement === this.blockEl) await document.exitFullscreen();
-      else this.setExpanded(false);
-      return;
-    }
-    try {
-      if (this.blockEl.requestFullscreen) {
-        await this.blockEl.requestFullscreen();
-        return; // onFullChange() takes it from here
-      }
-    } catch (e) {
-      console.warn("Gantt: real fullscreen refused, using in-window view", e);
-    }
-    this.setExpanded(true); // e.g. mobile, where element fullscreen isn't supported
+  toggleFullscreen() {
+    this.setExpanded(!this.isFull());
   }
 
   setExpanded(on) {
-    this.blockEl.classList.toggle("is-expanded", on);
-    this.onFullChange();
+    const block = this.blockEl;
+    if (!block || on === this.isFull()) return;
+    this.closePopover();
+    if (on) {
+      const ph = createDiv({ cls: "epq-gantt-placeholder" });
+      ph.style.height = `${block.offsetHeight}px`;
+      block.replaceWith(ph);
+      this.placeholderEl = ph;
+      block.ownerDocument.body.appendChild(block);
+      block.addClass("is-expanded");
+    } else {
+      block.removeClass("is-expanded");
+      if (this.placeholderEl?.isConnected) this.placeholderEl.replaceWith(block);
+      else block.remove();
+      this.placeholderEl = null;
+    }
+    this.view({ expanded: undefined });
+    this.syncFullButton();
+    requestAnimationFrame(() => this.draw());
+    if (on) block.focus({ preventScroll: true });
   }
 
-  onFullChange() {
+  // Put an expanded block back where it came from (before a re-render or when the block goes away).
+  collapseExpanded() {
+    if (!this.blockEl || !this.isFull()) return;
+    this.blockEl.removeClass("is-expanded");
+    if (this.placeholderEl?.isConnected) this.placeholderEl.replaceWith(this.blockEl);
+    else this.blockEl.remove();
+    this.placeholderEl = null;
+  }
+
+  syncFullButton() {
     const full = this.isFull();
-    if (full === !!this.wasFull) return;
-    this.wasFull = full;
-    if (this.fullBtn) this.fullBtn.setText(full ? "Exit full screen" : "Full screen");
-    this.fullBtn?.toggleClass("is-active", full);
-    requestAnimationFrame(() => this.draw());
+    const b = this.btn?.fullscreen;
+    if (!b) return;
+    b.toggleClass("is-active", full);
+    b.setAttr("aria-label", t(full ? "tb.exitFullscreen" : "tb.fullscreen"));
+    const label = b.querySelector(".epq-btn-label");
+    if (label) label.textContent = t(full ? "tb.exitFullscreen" : "tb.fullscreen");
   }
 
   setupTooltip() {
@@ -114,9 +191,10 @@ class GanttBlock extends MarkdownRenderChild {
     const update = () => {
       frame = 0;
       const e = last;
+      if (this.blockEl.ownerDocument.body.matches(".epq-dragging-move, .epq-dragging-resize, .epq-dragging-row")) return hide();
       const el = e?.target?.closest?.("[data-task]");
-      const task = el && this.info.get(el.dataset.task);
-      if (!task) return hide();
+      const task = el && this.info.get(el.dataset.task ?? el.getAttribute("data-task"));
+      if (!task || el.closest(".epq-nc.is-renaming")) return hide();
       this.fillTooltip(tip, task);
       tip.addClass("is-visible");
       const box = this.blockEl.getBoundingClientRect();
@@ -149,36 +227,71 @@ class GanttBlock extends MarkdownRenderChild {
     const ranges = (name, segs, cls) => {
       segs.forEach((seg, i) => row(segs.length > 1 ? `${name} ${i + 1}` : name, rangeText(seg.start, seg.end, today), cls));
     };
-    ranges("Planned", planSegsOf(task), "is-plan");
-    ranges("Actual", factSegsOf(task), "is-actual");
-    if (task.planDerived || task.factDerived) row("Dates", "from subtasks", "");
+    ranges(t("tip.planned"), planSegsOf(task), "is-plan");
+    ranges(t("tip.actual"), factSegsOf(task), "is-actual");
+    if (task.planDerived || task.factDerived) row(t("tip.dates"), t("tip.fromSubtasks"), "");
     const open = factSegsOf(task).find((seg) => seg.open);
-    if (open) row("Progress", `${fmtDate(open.start)} – today (${dayCount(open.start, today)} days), ${task.progress}% of plan`, "is-actual");
-    else if (task.dateActualStart || task.progressSet != null) row("Progress", `${task.progress}%`, "");
+    if (open) row(t("tip.progress"), t("tip.openProgress", { start: fmtTip(open.start), n: dayCount(open.start, today), p: task.progress }), "is-actual");
+    else if (task.dateActualStart || task.progressSet != null) row(t("tip.progress"), `${task.progress}%`, "");
     for (const [key, value] of Object.entries(task.extra ?? {})) row(humanize(key), value, "");
     if (task.tags?.length) {
       const wrap = tip.createDiv({ cls: "epq-gantt-tip-tags" });
-      const scheme = schemeOf(this.blockEl, this.plugin.state.theme);
+      const scheme = this.scheme();
       for (const tag of task.tags) {
-        const chip = h("span", { class: "epq-gantt-tip-tag", title: `Tag: ${tag}` }, svgNode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="${TAG_ICON_D}" fill="${tagColor(tag, scheme)}"/></svg>`), tag);
+        const chip = h("span", { class: "epq-gantt-tip-tag", title: tag }, svgNode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="${TAG_ICON_D}" fill="${tagColor(tag, scheme)}"/></svg>`), tag);
         wrap.append(chip);
       }
     }
     if (task.notes) tip.createDiv({ cls: "epq-gantt-tip-notes", text: task.notes });
   }
 
+  // ---- Per-chart view state -----------------------------------------------------------------------------------------
+  // Which chart this is, stable across re-renders: `id:` in the YAML if given, else its position among the chart
+  // blocks of the note.
+  viewKey() {
+    if (this._key) return this._key;
+    const path = this.ctx?.sourcePath ?? "";
+    const own = this.doc?.id != null ? String(this.doc.id).trim() : "";
+    if (own) return (this._key = `${path}#id:${own}`);
+    let info = null;
+    try { info = this.ctx?.getSectionInfo?.(this.containerEl); } catch { info = null; }
+    if (info?.text != null) {
+      const lines = info.text.split(/\r?\n/);
+      let n = 0;
+      let inFence = null;
+      for (let i = 0; i < info.lineStart && i < lines.length; i++) {
+        const m = FENCE_RE.exec(lines[i]);
+        if (!m) continue;
+        if (inFence) { if (m[3][0] === inFence[0] && m[3].length >= inFence.length && !m[4]) inFence = null; continue; }
+        inFence = m[3];
+        if (FENCE_LANGS.includes(m[4])) n++;
+      }
+      return (this._key = `${path}#${n}`);
+    }
+    // No position available (an embed, for example): fall back to the title or first task.
+    return `${path}#t:${this.opts?.title ?? this.doc?.rows?.[0]?.label ?? ""}`;
+  }
+
+  view(patch) {
+    const key = this.viewKey();
+    if (patch) this.plugin.updateView(key, patch);
+    return this.plugin.views[key] ?? {};
+  }
+
+  // ---- Arranging: filter and sort -------------------------------------------------------------------------------
   toggleTask(id) {
     if (this.collapsed.has(id)) this.collapsed.delete(id);
     else this.collapsed.add(id);
+    this.view({ collapsed: [...this.collapsed] });
     this.draw();
   }
 
   setAllCollapsed(collapse) {
     this.collapsed = new Set(collapse ? parentIds(this.tasks) : []);
+    this.view({ collapsed: [...this.collapsed] });
     this.draw();
   }
 
-  // ---- Arranging: filter and sort -------------------------------------------------------------------------------
   scheme() {
     return schemeOf(this.blockEl, this.plugin.state.theme);
   }
@@ -187,62 +300,86 @@ class GanttBlock extends MarkdownRenderChild {
     return this.opts?.title ?? "";
   }
 
-  sortValueOf(t, id) {
-    if (id === "name") return t.name;
+  sortValueOf(task, id) {
+    if (id === "name") return task.name;
     const col = this.available.find((c) => c.id === id);
-    return col ? sortValue(col, t, { today: this.today }) : null;
+    return col ? sortValue(col, task, { today: this.today }) : null;
   }
 
   // The tasks as shown: filtered, then sorted within their parents. `this.tasks` stays in YAML order.
   arranged() {
     let list = filterTasks(this.tasks, this.filter);
-    if (this.sort) list = sortTasks(list, this.sort, (t) => this.sortValueOf(t, this.sort.id));
+    if (this.sort) list = sortTasks(list, this.sort, (x) => this.sortValueOf(x, this.sort.id));
     return list;
+  }
+
+  isRearranged() {
+    return !!this.sort || !!this.filter?.text?.trim() || !!this.filter?.tag;
   }
 
   // Click on a heading: ascending, then descending, then back to the original order.
   cycleSort(id) {
-    if (this.sort?.id !== id) this.sort = { id, dir: "asc" };
-    else if (this.sort.dir === "asc") this.sort = { id, dir: "desc" };
-    else this.sort = null;
-    this.userSort = this.sort;
-    this.syncSortButton();
-    this.draw();
-    this.refreshSortPanel?.();
+    if (this.sort?.id !== id) this.setSort({ id, dir: "asc" });
+    else if (this.sort.dir === "asc") this.setSort({ id, dir: "desc" });
+    else this.setSort(null);
   }
 
   setSort(sort) {
     this.sort = sort;
     this.userSort = sort;
-    this.syncSortButton();
+    this.view({ sort });
+    this.syncButtons();
     this.draw();
     this.refreshSortPanel?.();
-  }
-
-  syncSortButton() {
-    this.sortBtn?.toggleClass("is-active", !!this.sort);
-    this.sortBtn?.setText(this.sort ? `Sort ${this.sort.dir === "desc" ? "\u25BC" : "\u25B2"}` : "Sort");
   }
 
   setWidth(id, px, final) {
     this.widths = { ...this.widths, [id]: px };
     this.draw();
-    if (final) this.plugin.persistWidths(this);
+    if (final) this.view({ widths: this.ownWidths() });
   }
 
   resetWidth(id) {
     const { [id]: _drop, ...rest } = this.widths;
     this.widths = rest;
+    if (id === "name") this.widths.name = undefined;
     this.draw();
-    this.plugin.persistWidths(this);
+    this.view({ widths: this.ownWidths() });
+  }
+
+  ownWidths() {
+    return Object.fromEntries(Object.entries(this.widths).filter(([, v]) => v != null));
+  }
+
+  // Layout numbers from the settings.
+  sizes() {
+    const st = this.plugin.state;
+    const rowH = clampSetting("rowHeight", st.rowHeight);
+    return { rowH, barH: Math.min(rowH - 4, clampSetting("barHeight", st.barHeight)), barRadius: clampSetting("barRadius", st.barRadius), fontSize: clampSetting("fontSize", st.fontSize) };
+  }
+
+  holidays() {
+    const st = this.plugin.state;
+    if (!st.shadeDays) return null;
+    return { saturday: !!st.saturday, sunday: !!st.sunday };
   }
 
   // (Re)draws the chart. Scroll position is kept unless `scrollToToday` is set.
-  draw(scrollToToday = false) {
+  draw(scrollToToday = false, scroll = null) {
     if (!this.hostEl || this.dead) return;
     try {
       this.visible = visibleTasks(this.arranged(), this.collapsed);
-      drawChart(this.hostEl, {
+      const st = this.plugin.state;
+      const size = this.sizes();
+      const shade = this.holidays();
+      let holidays = null;
+      if (shade) {
+        const axis = makeAxis(this.visible, this.today, this.state.scale, this.opts.padding, this.state.ppd ?? undefined, (this.opts.markers ?? []).map((m) => m.date));
+        holidays = holidayMap(axis.start, axis.end, { japan: !!st.japaneseHolidays, company: this.plugin.companyHolidays() });
+      }
+      this.holidayMap = holidays;
+      const editable = this.editable;
+      const result = drawChart(this.hostEl, {
         tasks: this.visible,
         collapsed: this.collapsed,
         scale: this.state.scale,
@@ -253,10 +390,19 @@ class GanttBlock extends MarkdownRenderChild {
         columns: visibleColumns(this.available, this.layout),
         showTable: this.showTable,
         measure: this.measurer(),
-        widths: this.widths,
+        widths: this.effectiveWidths(),
         sort: this.sort,
         scheme: this.scheme(),
         nameColors: nameColors(this.tasks, { scheme: this.scheme(), seed: this.colorSeed() }),
+        ...size,
+        ppd: this.state.ppd ?? undefined,
+        shadeDays: shade,
+        holidays,
+        holidayNames: !!st.holidayNames,
+        selectedId: this.selectedId,
+        scroll,
+        onScroll: (left, top) => { this.scrollPos = { left, top }; this.view({ scroll: this.scrollPos }); },
+        onSelect: (id) => { this.selectedId = id; },
         onToggle: (id) => this.toggleTask(id),
         onReorder: (id, slot) => this.reorderVisible(id, slot),
         onHeaderMenu: (e, col) => this.headerMenu(e, col),
@@ -264,15 +410,43 @@ class GanttBlock extends MarkdownRenderChild {
         onResize: (id, px, final) => this.setWidth(id, px, final),
         onResetWidth: (id) => this.resetWidth(id),
         onActivate: (id) => this.plugin.activateTask(this, id),
+        onBarDrag: editable ? (id, which, dS, dE) => this.dragBar(id, which, dS, dE) : null,
+        onBarOpen: (id, e) => (editable ? this.openQuickEdit(id, e) : this.plugin.activateTask(this, id)),
+        onContextMenu: (e, id) => this.taskMenu(e, id),
+        onRename: editable ? (id, name) => this.edit((c) => { this.rowOf(c, id).label = name; }) : null,
+        onRowDrop: editable ? (this.isRearranged() ? null : (id, gap) => this.dropRow(id, gap)) : undefined,
+        rowDragHint: t("tip.sortedNoDrag"),
         scrollToToday,
       });
+      this.lastDraw = result;
     } catch (e) {
       console.error(e);
       this.hostEl.textContent = "";
-      this.hostEl.createDiv({ cls: "epq-gantt-error", text: `Gantt: could not draw the chart - ${e.message}` });
+      this.hostEl.createDiv({ cls: "epq-gantt-error", text: t("err.prefix", { msg: t("err.draw", { msg: e.message }) }) });
       return;
     }
-    this.refreshPrintPages();
+    if (this.pendingRename) {
+      const id = this.pendingRename;
+      this.pendingRename = null;
+      requestAnimationFrame(() => this.startRenameById(id));
+    }
+    this.schedulePrintPages();
+  }
+
+  // Manual widths: the chart's own, else the name width from the settings.
+  effectiveWidths() {
+    const w = { ...this.widths };
+    const nameSetting = clampSetting("nameWidth", this.plugin.state.nameWidth);
+    if (w.name == null && nameSetting > 0) w.name = nameSetting;
+    if (w.name == null) delete w.name;
+    return w;
+  }
+
+  startRenameById(id) {
+    const row = this.hostEl?.querySelector(`.epq-row[data-task="${CSS.escape(id)}"] .epq-nname`);
+    if (!row) return;
+    row.scrollIntoView?.({ block: "nearest" });
+    row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   }
 
   async render() {
@@ -280,65 +454,116 @@ class GanttBlock extends MarkdownRenderChild {
     try {
       doc = parseYaml(normalizeYaml(this.source));
     } catch (e) {
-      return this.showError(`YAML problem - ${e.message}`);
+      return this.showError(t("err.yaml", { msg: e.message }));
     }
     if (!doc || typeof doc !== "object" || !Array.isArray(doc.rows) || !doc.rows.length) {
-      return this.showError("no rows found. Put tasks under rows:");
+      return this.showError(t("err.noRows"));
     }
+    this.doc = doc;
+    this.editable = rowsAlign(doc);
 
     const opts = readBlockOptions(doc);
+    this.opts = opts;
+    // A chart redrawn by Obsidian after one of our own edits is a new block: pick up what the old one handed over.
+    const carry = this.rendered ? null : this.plugin.takeCarry(this.viewKey());
+    this.rendered = true;
+    if (carry) {
+      this.filter = carry.filter;
+      this.userSort = carry.userSort;
+      this.scrollPos = carry.scrollPos;
+      this.selectedId = carry.selectedId;
+      this.pendingRename = carry.pendingRename;
+      this.height = carry.height;
+      if (carry.full) this.wantFull = true;
+    }
     this.today = todayUtc();
     const tasks = buildTasks(doc.rows, this.today);
-    this.state = { scale: opts.scale, mode: opts.mode };
-    this.collapsed = new Set(opts.collapsed ? parentIds(tasks) : []);
+    const view = this.view();
+    this.state = {
+      scale: SCALES.includes(view.scale) ? view.scale : opts.scale,
+      mode: MODES.some(([m]) => m === view.mode) ? view.mode : opts.mode,
+      ppd: view.ppd > 0 ? view.ppd : null,
+    };
+    const parents = new Set(parentIds(tasks));
+    this.collapsed = Array.isArray(view.collapsed) ? new Set(view.collapsed.filter((id) => parents.has(id))) : new Set(opts.collapsed ? parents : []);
     this.filter = this.filter ?? { text: "", tag: "" }; // kept when a chart is redrawn after an edit
-    this.widths = { ...(this.plugin.state.widths ?? {}) };
+    this.widths = { ...(view.widths ?? {}) };
 
-    // Table columns: this block's own `columns:` / `table:` win; otherwise the layout saved for all charts.
-    this.opts = opts;
+    // Table columns: this block's own `columns:` / `table:` win; otherwise what this chart was last set to.
     this.available = buildColumns(tasks, opts.columns ?? []);
     this.pinnedLayout = opts.columns != null;
     this.pinnedTable = opts.table != null;
     this.layout = this.startLayout();
-    this.showTable = opts.table ?? this.plugin.state.table !== false;
+    this.showTable = opts.table ?? (view.showTable ?? true);
     // Sorting: this chart's own `sort:`, unless the reader has since chosen another order.
     const sortId = opts.sort ? (opts.sort.key.toLowerCase() === "name" ? "name" : matchColumn(this.available, opts.sort.key)) : null;
-    this.sort = this.userSort !== undefined ? this.userSort : sortId ? { id: sortId, dir: opts.sort.dir } : null;
+    const savedSort = this.userSort !== undefined ? this.userSort : view.sort !== undefined ? view.sort : undefined;
+    this.sort = savedSort !== undefined ? savedSort : sortId ? { id: sortId, dir: opts.sort.dir } : null;
+    if (this.sort && this.sort.id !== "name" && !this.available.some((c) => c.id === this.sort.id)) this.sort = null;
 
+    const wasFull = this.isFull();
+    this.collapseExpanded();
     this.closePopover();
     this.disposePrintFrame();
     this.printEl = null;
     this.containerEl.empty();
-    const block = this.containerEl.createDiv({ cls: "epq-gantt-block" });
+    const block = this.containerEl.createDiv({ cls: "epq-gantt-block oge-block" });
+    block.tabIndex = -1;
     block.dataset.ogTheme = this.plugin.state.theme;
     this.blockEl = block;
     this.tasks = tasks;
-    this.buildToolbar(block, parentIds(tasks).length > 0);
+    this.info = new Map(tasks.map((x) => [x.id, x]));
+    this.applyLook();
+    this.buildToolbar(block, parents.size > 0);
     const legend = this.buildLegend(block, opts);
-    legend.toggleClass("is-hidden", !this.plugin.state.legend);
     this.legendEl = legend;
+    this.syncLegend();
 
-    this.blockEl = block;
-    this.wasFull = false;
     const host = block.createDiv({ cls: "epq-gantt-host" });
     host.id = this.id;
+    this.height = view.height ?? this.height;
     host.style.height = `${this.height ?? opts.height}px`;
     this.hostEl = host;
     this.addResizer(block, host);
-    this.opts = opts;
-    this.tasks = tasks;
     this.visible = visibleTasks(tasks, this.collapsed);
-    this.info = new Map(tasks.map((t) => [t.id, t]));
     this.setupTooltip();
-    this.draw(true);
+    this.setupKeys(block);
+    if (wasFull || this.wantFull) { this.wantFull = false; this.setExpanded(true); }
+    const scroll = this.scrollPos ?? view.scroll ?? null;
+    this.draw(!scroll, scroll);
   }
 
-  // Drag the bar along the bottom edge to make the chart taller or shorter (remembered until the chart is redrawn from
-  // its YAML).
+  // Colours, sizes and the sticky toolbar from the settings, as CSS variables and classes on the block.
+  applyLook() {
+    const block = this.blockEl;
+    if (!block) return;
+    const st = this.plugin.state;
+    for (const [key, vars] of Object.entries(COLOR_VARS)) {
+      const v = st.colors?.[key];
+      for (const name of vars) {
+        if (v) block.style.setProperty(name, v);
+        else block.style.removeProperty(name);
+      }
+    }
+    block.toggleClass("oge-sticky-toolbar", !!st.stickyToolbar);
+  }
+
+  setupKeys(block) {
+    block.addEventListener("keydown", (e) => {
+      if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); this.undo(); }
+      else if (mod && ((k === "z" && e.shiftKey) || k === "y")) { e.preventDefault(); e.stopPropagation(); this.redo(); }
+      else if (e.key === "F2" && this.selectedId && this.editable) { e.preventDefault(); this.startRenameById(this.selectedId); }
+    });
+  }
+
+  // Drag the bar along the bottom edge to make the chart taller or shorter (remembered for this chart).
   addResizer(block, host) {
-    const bar = block.createDiv({ cls: "epq-gantt-resizer", attr: { title: "Drag to resize the chart" } });
+    const bar = block.createDiv({ cls: "epq-gantt-resizer", attr: { title: t("tip.resize") } });
     bar.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || block.classList.contains("is-expanded") || block.ownerDocument.fullscreenElement === block) return;
+      if (e.button !== 0 || this.isFull()) return;
       e.preventDefault();
       const doc = block.ownerDocument;
       const y0 = e.clientY;
@@ -353,44 +578,38 @@ class GanttBlock extends MarkdownRenderChild {
         doc.removeEventListener("pointerup", up);
         doc.removeEventListener("pointercancel", up);
         bar.removeClass("is-dragging");
+        this.view({ height: this.height });
         this.draw();
       };
       doc.addEventListener("pointermove", move);
       doc.addEventListener("pointerup", up);
       doc.addEventListener("pointercancel", up);
     });
-    bar.addEventListener("dblclick", () => { this.height = undefined; host.style.height = `${this.opts.height}px`; this.draw(); });
+    bar.addEventListener("dblclick", () => { this.height = undefined; this.view({ height: undefined }); host.style.height = `${this.opts.height}px`; this.draw(); });
   }
 
-  // The theme or custom CSS changed.
-  applyTheme() {
+  // Settings, theme or language changed: rebuild (the toolbar and labels may differ).
+  refresh() {
     if (!this.blockEl || this.dead) return;
-    this.blockEl.dataset.ogTheme = this.plugin.state.theme;
-    this.draw();
+    this.render();
   }
 
   // ---- Table layout: show / hide / add / reorder columns ---------------------------------------
   startLayout() {
-    return resolveLayout(this.available, this.pinnedLayout ? { yaml: this.opts.columns } : { saved: this.plugin.state.layout });
+    if (this.pinnedLayout) return resolveLayout(this.available, { yaml: this.opts.columns });
+    const saved = this.view().layout;
+    return resolveLayout(this.available, saved ? { saved } : {});
   }
 
   // Redraw after a layout change and remember it. `jump` re-snaps the scroll, needed when the table's width changes.
   applyLayout({ jump = true } = {}) {
     this.draw(jump);
-    this.syncTableButton();
+    this.syncButtons();
     this.refreshColumnsPanel?.();
-    this.plugin.persistView(this);
-  }
-
-  // Another chart changed the saved layout.
-  adoptSavedView() {
-    if (!this.available || this.dead) return;
-    if (!this.pinnedLayout) this.layout = this.startLayout();
-    if (!this.pinnedTable) this.showTable = this.plugin.state.table !== false;
-    this.widths = { ...(this.plugin.state.widths ?? {}) };
-    this.draw(true);
-    this.syncTableButton();
-    this.refreshColumnsPanel?.();
+    const patch = {};
+    if (!this.pinnedLayout) patch.layout = { order: [...this.layout.order], shown: this.layout.order.filter((id) => this.layout.shown.has(id)) };
+    if (!this.pinnedTable) patch.showTable = this.showTable;
+    this.view(patch);
   }
 
   toggleTable() {
@@ -419,14 +638,14 @@ class GanttBlock extends MarkdownRenderChild {
     const menu = new Menu();
     const vis = visibleColumns(this.available, this.layout).map((c) => c.id);
     const i = vis.indexOf(col.id);
-    menu.addItem((it) => it.setTitle(`Hide "${col.label}"`).setIcon("eye-off").onClick(() => this.setShown(col.id, false)));
-    if (i > 0) menu.addItem((it) => it.setTitle("Move left").setIcon("arrow-left").onClick(() => this.reorderVisible(col.id, i - 1)));
-    if (i >= 0 && i < vis.length - 1) menu.addItem((it) => it.setTitle("Move right").setIcon("arrow-right").onClick(() => this.reorderVisible(col.id, i + 1)));
-    menu.addItem((it) => it.setTitle("Sort ascending").setIcon("arrow-up").onClick(() => this.setSort({ id: col.id, dir: "asc" })));
-    menu.addItem((it) => it.setTitle("Sort descending").setIcon("arrow-down").onClick(() => this.setSort({ id: col.id, dir: "desc" })));
-    menu.addItem((it) => it.setTitle("Fit width to text").setIcon("move-horizontal").onClick(() => this.resetWidth(col.id)));
+    menu.addItem((it) => it.setTitle(t("hm.hide", { label: col.label })).setIcon("eye-off").onClick(() => this.setShown(col.id, false)));
+    if (i > 0) menu.addItem((it) => it.setTitle(t("hm.left")).setIcon("arrow-left").onClick(() => this.reorderVisible(col.id, i - 1)));
+    if (i >= 0 && i < vis.length - 1) menu.addItem((it) => it.setTitle(t("hm.right")).setIcon("arrow-right").onClick(() => this.reorderVisible(col.id, i + 1)));
+    menu.addItem((it) => it.setTitle(t("hm.asc")).setIcon("arrow-up").onClick(() => this.setSort({ id: col.id, dir: "asc" })));
+    menu.addItem((it) => it.setTitle(t("hm.desc")).setIcon("arrow-down").onClick(() => this.setSort({ id: col.id, dir: "desc" })));
+    menu.addItem((it) => it.setTitle(t("hm.fit")).setIcon("move-horizontal").onClick(() => this.resetWidth(col.id)));
     menu.addSeparator();
-    menu.addItem((it) => it.setTitle("Choose columns\u2026").setIcon("columns").onClick(() => this.openColumns()));
+    menu.addItem((it) => it.setTitle(t("hm.choose")).setIcon("columns").onClick(() => this.openColumns()));
     menu.showAtMouseEvent(evt);
   }
 
@@ -439,33 +658,43 @@ class GanttBlock extends MarkdownRenderChild {
     this.popoverAnchor?.removeClass?.("is-open");
     this.popoverAnchor = null;
     this.refreshColumnsPanel = null;
+    this.refreshSortPanel = null;
   }
 
+  // anchor: a toolbar button, or { x, y } (client coordinates) for a popover opened at the mouse.
   openPopover(anchor, cls, build) {
-    const toggleOff = this.popover && this.popoverAnchor === anchor;
+    const toggleOff = this.popover && this.popoverAnchor === anchor && anchor instanceof HTMLElement;
     this.closePopover();
-    if (toggleOff || !this.blockEl) return;
+    if (toggleOff || !this.blockEl) return null;
     const doc = this.containerEl.ownerDocument;
     const pop = this.blockEl.createDiv({ cls: `epq-gantt-popover ${cls}` });
     this.popover = pop;
-    this.popoverAnchor = anchor;
-    anchor.addClass("is-open");
+    const isEl = anchor instanceof HTMLElement;
+    if (isEl) { this.popoverAnchor = anchor; anchor.addClass("is-open"); }
     build(pop);
 
     const bb = this.blockEl.getBoundingClientRect();
-    const tb = this.toolbarEl.getBoundingClientRect();
-    const ab = anchor.getBoundingClientRect();
-    const top = tb.bottom - bb.top + 4;
-    pop.style.top = `${top}px`;
-    pop.style.maxHeight = `${Math.max(160, bb.height - top - 8)}px`;
-    pop.style.left = `${Math.max(8, Math.min(ab.left - bb.left, bb.width - pop.offsetWidth - 8))}px`;
+    if (isEl) {
+      const tb = this.toolbarEl.getBoundingClientRect();
+      const ab = anchor.getBoundingClientRect();
+      const top = tb.bottom - bb.top + 4;
+      pop.style.top = `${top}px`;
+      pop.style.maxHeight = `${Math.max(160, bb.height - top - 8)}px`;
+      pop.style.left = `${Math.max(8, Math.min(ab.left - bb.left, bb.width - pop.offsetWidth - 8))}px`;
+    } else {
+      const top = Math.max(8, Math.min(anchor.y - bb.top + 8, bb.height - pop.offsetHeight - 8));
+      pop.style.top = `${top}px`;
+      pop.style.maxHeight = `${Math.max(160, bb.height - 16)}px`;
+      pop.style.left = `${Math.max(8, Math.min(anchor.x - bb.left + 8, bb.width - pop.offsetWidth - 8))}px`;
+    }
 
     const onDown = (e) => {
-      if (!pop.contains(e.target) && !anchor.contains(e.target)) this.closePopover();
+      if (!pop.contains(e.target) && !(isEl && anchor.contains(e.target)) && !e.target.closest?.(".menu")) this.closePopover();
     };
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       e.stopPropagation(); // don't also leave full screen
+      e.preventDefault();
       this.closePopover();
     };
     doc.addEventListener("pointerdown", onDown, true);
@@ -474,34 +703,37 @@ class GanttBlock extends MarkdownRenderChild {
       doc.removeEventListener("pointerdown", onDown, true);
       doc.removeEventListener("keydown", onKey, true);
     };
+    return pop;
+  }
+
+  anchorFor(id) {
+    const b = this.btn?.[id];
+    return b && b.isConnected && b.offsetParent !== null ? b : this.btn?.more ?? this.toolbarEl;
   }
 
   openColumns() {
-    this.openPopover(this.columnsBtn, "is-columns", (pop) => this.buildColumnsPanel(pop));
+    this.openPopover(this.anchorFor("columns"), "is-columns", (pop) => this.buildColumnsPanel(pop));
   }
 
   buildColumnsPanel(pop) {
     const head = pop.createDiv({ cls: "epq-pop-head" });
-    head.createSpan({ cls: "epq-pop-title", text: "Table columns" });
+    head.createSpan({ cls: "epq-pop-title", text: t("cp.title") });
     const tools = head.createDiv({ cls: "epq-pop-tools" });
-    tools.createEl("button", { text: "Show all" }).addEventListener("click", () => {
+    tools.createEl("button", { text: t("cp.showAll") }).addEventListener("click", () => {
       this.layout.shown = new Set(this.layout.order);
       this.showTable = true;
       this.applyLayout();
     });
-    tools.createEl("button", { text: "Reset" }).addEventListener("click", () => this.resetColumns());
-    tools.createEl("button", { text: "Fit widths", attr: { title: "Forget dragged column widths; every column fits its text again" } }).addEventListener("click", () => {
+    tools.createEl("button", { text: t("cp.reset") }).addEventListener("click", () => this.resetColumns());
+    tools.createEl("button", { text: t("cp.fitWidths"), attr: { title: t("cp.fitTip") } }).addEventListener("click", () => {
       this.widths = {};
       this.draw();
-      this.plugin.persistWidths(this);
+      this.view({ widths: {} });
     });
     const list = pop.createDiv({ cls: "epq-col-list" });
     this.refreshColumnsPanel = () => this.fillColumnList(list);
     this.fillColumnList(list);
-    pop.createDiv({
-      cls: "epq-pop-note",
-      text: "Name is always shown. Drag \u2807 or use the arrows to reorder; you can also drag a column heading in the chart. Extra keys on a task (e.g. owner: Sam) appear here as their own columns.",
-    });
+    pop.createDiv({ cls: "epq-pop-note", text: t("cp.note") });
   }
 
   fillColumnList(list) {
@@ -512,16 +744,16 @@ class GanttBlock extends MarkdownRenderChild {
       const col = byId.get(id);
       if (!col) return;
       const row = list.createDiv({ cls: "epq-col-item", attr: { "data-id": id } });
-      const grip = row.createSpan({ cls: "epq-grip", text: "\u2807", attr: { title: "Drag to reorder" } });
+      const grip = row.createSpan({ cls: "epq-grip", text: "⠇", attr: { title: t("tip.dragRow") } });
       grip.addEventListener("pointerdown", (e) => this.startListDrag(e, row, list));
       const label = row.createEl("label", { cls: "epq-col-label" });
       const cb = label.createEl("input", { type: "checkbox" });
       cb.checked = this.layout.shown.has(id);
       cb.addEventListener("change", () => this.setShown(id, cb.checked));
       label.createSpan({ text: col.label });
-      if (!col.builtin) row.createSpan({ cls: "epq-col-tag", text: "YAML" });
-      const up = row.createEl("button", { cls: "epq-mini", text: "\u25B2", attr: { "aria-label": `Move ${col.label} up` } });
-      const down = row.createEl("button", { cls: "epq-mini", text: "\u25BC", attr: { "aria-label": `Move ${col.label} down` } });
+      if (!col.builtin) row.createSpan({ cls: "epq-col-tag", text: t("cp.yaml") });
+      const up = row.createEl("button", { cls: "epq-mini", text: "▲", attr: { "aria-label": t("cp.up", { label: col.label }) } });
+      const down = row.createEl("button", { cls: "epq-mini", text: "▼", attr: { "aria-label": t("cp.down", { label: col.label }) } });
       up.disabled = i === 0;
       down.disabled = i === order.length - 1;
       up.addEventListener("click", () => { this.layout.order = moveStep(this.layout.order, id, -1); this.applyLayout({ jump: false }); });
@@ -563,24 +795,24 @@ class GanttBlock extends MarkdownRenderChild {
     doc.addEventListener("pointercancel", done);
   }
 
-  // ---- Sort, theme and help --------------------------------------------------------------------------------------------
+  // ---- Sort, filter, theme and help --------------------------------------------------------------------------------
   openSort() {
-    this.openPopover(this.sortBtn, "is-sort", (pop) => this.buildSortPanel(pop));
+    this.openPopover(this.anchorFor("sort"), "is-sort", (pop) => this.buildSortPanel(pop));
   }
 
   buildSortPanel(pop) {
-    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: "Sort rows" });
+    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("sp.title") });
     const row = pop.createDiv({ cls: "epq-pop-row" });
-    row.createSpan({ text: "By" });
-    const pick = row.createEl("select", { attr: { "aria-label": "Sort by" } });
-    pick.createEl("option", { value: "", text: "Original order" });
-    pick.createEl("option", { value: "name", text: "Name" });
+    row.createSpan({ text: t("sp.by") });
+    const pick = row.createEl("select", { attr: { "aria-label": t("sp.by") } });
+    pick.createEl("option", { value: "", text: t("sp.original") });
+    pick.createEl("option", { value: "name", text: t("col.name") });
     for (const c of this.available) pick.createEl("option", { value: c.id, text: c.label });
     const dirRow = pop.createDiv({ cls: "epq-pop-row" });
-    dirRow.createSpan({ text: "Order" });
+    dirRow.createSpan({ text: t("sp.order") });
     const seg = dirRow.createDiv({ cls: "epq-seg" });
-    const asc = seg.createEl("button", { text: "Ascending" });
-    const desc = seg.createEl("button", { text: "Descending" });
+    const asc = seg.createEl("button", { text: t("sp.asc") });
+    const desc = seg.createEl("button", { text: t("sp.desc") });
     const sync = () => {
       pick.value = this.sort?.id ?? "";
       asc.toggleClass("is-active", !this.sort || this.sort.dir === "asc");
@@ -592,15 +824,36 @@ class GanttBlock extends MarkdownRenderChild {
     pick.addEventListener("change", () => this.setSort(pick.value ? { id: pick.value, dir: this.sort?.dir ?? "asc" } : null));
     asc.addEventListener("click", () => this.sort && this.setSort({ ...this.sort, dir: "asc" }));
     desc.addEventListener("click", () => this.sort && this.setSort({ ...this.sort, dir: "desc" }));
-    pop.createDiv({ cls: "epq-pop-note", text: "Subtasks stay under their parent; only tasks with the same parent change places. Rows with nothing in that column go last. You can also click a column heading: once for ascending, again for descending, a third time to clear." });
+    pop.createDiv({ cls: "epq-pop-note", text: t("sp.note") });
+  }
+
+  // The filter box and tag picker; in the toolbar, or in a popover when the toolbar hides them.
+  buildFilter(parent) {
+    const filter = parent.createDiv({ cls: "epq-gantt-filter" });
+    const box = filter.createEl("input", { type: "search", placeholder: t("tb.filter"), attr: { "aria-label": t("tip.filter") } });
+    box.value = this.filter?.text ?? "";
+    box.addEventListener("input", () => { this.filter = { ...this.filter, text: box.value }; this.draw(); this.syncButtons(); });
+    const tagList = allTags(this.tasks ?? []);
+    if (tagList.length) {
+      const pick = filter.createEl("select", { attr: { "aria-label": t("tb.allTags") } });
+      pick.createEl("option", { value: "", text: t("tb.allTags") });
+      for (const x of tagList) pick.createEl("option", { value: x, text: `# ${x}` });
+      pick.value = this.filter?.tag ?? "";
+      pick.addEventListener("change", () => { this.filter = { ...this.filter, tag: pick.value }; this.draw(); this.syncButtons(); });
+    }
+    return box;
+  }
+
+  openFilter() {
+    const pop = this.openPopover(this.anchorFor("filter"), "is-filter", (p) => {
+      p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("tb.filter") });
+      this.buildFilter(p);
+    });
+    pop?.querySelector("input")?.focus();
   }
 
   openTheme() {
-    this.openPopover(this.themeBtn, "is-theme", (pop) => this.buildThemePanel(pop));
-  }
-
-  buildThemePanel(pop) {
-    this.plugin.buildThemePanel(pop, (blob, name) => this.deliver(blob, name));
+    this.openPopover(this.anchorFor("theme"), "is-theme", (pop) => this.plugin.buildThemePanel(pop, (blob, name) => this.deliver(blob, name)));
   }
 
   openHelp(start = "help") {
@@ -609,18 +862,18 @@ class GanttBlock extends MarkdownRenderChild {
 
   // ---- Print and export --------------------------------------------------------------------------
   openExport() {
-    this.openPopover(this.exportBtn, "is-export", (pop) => this.buildExportPanel(pop));
+    this.openPopover(this.anchorFor("export"), "is-export", (pop) => this.buildExportPanel(pop));
   }
 
   buildExportPanel(pop) {
     const out = this.plugin.state.output;
-    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: "Export" });
+    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("ex.title") });
     const acts = pop.createDiv({ cls: "epq-pop-actions" });
-    acts.createEl("button", { text: "PNG image" }).addEventListener("click", () => this.exportPng());
-    acts.createEl("button", { text: "SVG (vector)" }).addEventListener("click", () => this.exportSvg());
-    acts.createEl("button", { text: "CSV table" }).addEventListener("click", () => this.exportCsv());
+    acts.createEl("button", { text: t("ex.png") }).addEventListener("click", () => this.exportPng());
+    acts.createEl("button", { text: t("ex.svg") }).addEventListener("click", () => this.exportSvg());
+    acts.createEl("button", { text: t("ex.csv") }).addEventListener("click", () => this.exportCsv());
 
-    pop.createDiv({ cls: "epq-pop-sub", text: "Options" });
+    pop.createDiv({ cls: "epq-pop-sub", text: t("ex.options") });
     const seg = (label, items, current, key) => {
       const r = pop.createDiv({ cls: "epq-pop-row" });
       r.createSpan({ text: label });
@@ -643,15 +896,12 @@ class GanttBlock extends MarkdownRenderChild {
       l.createSpan({ text: label });
       cb.addEventListener("change", () => this.plugin.setOutput({ [key]: cb.checked }));
     };
-    seg("Print page", [["landscape", "Landscape"], ["portrait", "Portrait"]], out.orientation, "orientation");
-    seg("Image colours", [["light", "Light"], ["dark", "Dark"]], out.theme, "theme");
-    check("Include title", "title");
-    check("Include legend", "legend");
-    check("Save into the vault, next to this note", "toVault");
-    pop.createDiv({
-      cls: "epq-pop-note",
-      text: "Print and exports show the whole chart with the rows and columns you have now. To make a PDF, choose Save as PDF in the print dialog. CSV lists every task and the columns shown in the table.",
-    });
+    seg(t("ex.page"), [["landscape", t("ex.landscape")], ["portrait", t("ex.portrait")]], out.orientation, "orientation");
+    seg(t("ex.colours"), [["light", t("ex.light")], ["dark", t("ex.dark")]], out.theme, "theme");
+    check(t("ex.incTitle"), "title");
+    check(t("ex.incLegend"), "legend");
+    check(t("ex.toVault"), "toVault");
+    pop.createDiv({ cls: "epq-pop-note", text: t("ex.note") });
   }
 
   // Text width in the chart's font, so print and export columns fit their text.
@@ -671,6 +921,7 @@ class GanttBlock extends MarkdownRenderChild {
       if (w == null) {
         c.font = `${bold ? 600 : 400} ${px}px ${FONT}`;
         w = c.measureText(text).width;
+        if (cache.size > 5000) cache.clear();
         cache.set(key, w);
       }
       return w;
@@ -697,7 +948,7 @@ class GanttBlock extends MarkdownRenderChild {
       density,
       fit: density === "print" ? { width: printDesignWidth(out.orientation), minTimeline: 360 } : null,
       measure: this.measurer(),
-      widths: this.widths,
+      widths: this.effectiveWidths(),
       allTasks: this.tasks,
       colorSeed: this.colorSeed(),
     });
@@ -717,8 +968,13 @@ class GanttBlock extends MarkdownRenderChild {
     });
   }
 
-  // A hidden copy of the print pages lives in the block, shown only by @media print. That way Obsidian's own
-  // "Export to PDF" (or printing the note) gets a clean, complete chart instead of the clipped on-screen one.
+  // A hidden copy of the print pages lives in the block, shown only by @media print, so Obsidian's own "Export to PDF"
+  // gets a clean, complete chart. Built lazily after the chart settles, so dragging and scrolling stay fast.
+  schedulePrintPages() {
+    clearTimeout(this.printTimer);
+    this.printTimer = window.setTimeout(() => this.refreshPrintPages(), 800);
+  }
+
   refreshPrintPages() {
     if (!this.blockEl || this.dead || !this.visible) return;
     try {
@@ -732,6 +988,7 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   disposePrintFrame(frame = this.printFrame) {
+    clearTimeout(this.printTimer);
     frame?.remove();
     if (this.printFrame === frame) this.printFrame = null;
   }
@@ -744,7 +1001,7 @@ class GanttBlock extends MarkdownRenderChild {
       pages = this.printSvgs();
     } catch (e) {
       console.error(e);
-      new Notice(`Gantt: could not prepare the print layout - ${e.message}`);
+      new Notice(t("err.print", { msg: e.message }));
       return;
     }
     const doc = this.containerEl.ownerDocument;
@@ -761,7 +1018,7 @@ class GanttBlock extends MarkdownRenderChild {
         win.print();
       } catch (e) {
         console.warn("Gantt: printing is not available here", e);
-        new Notice("Gantt: printing isn't available here, so the chart is being exported as a PNG instead.");
+        new Notice(t("err.printFallback"));
         this.disposePrintFrame(frame);
         this.exportPng();
       }
@@ -777,7 +1034,7 @@ class GanttBlock extends MarkdownRenderChild {
       await this.deliver(blob, exportFileName(this.chartTitle(), "png", this.today));
     } catch (e) {
       console.error(e);
-      new Notice(`Gantt: could not export the image - ${e.message}`);
+      new Notice(t("err.png", { msg: e.message }));
     }
   }
 
@@ -788,17 +1045,18 @@ class GanttBlock extends MarkdownRenderChild {
       await this.deliver(blob, exportFileName(this.chartTitle(), "svg", this.today));
     } catch (e) {
       console.error(e);
-      new Notice(`Gantt: could not export the SVG - ${e.message}`);
+      new Notice(t("err.svg", { msg: e.message }));
     }
   }
 
   async exportCsv() {
     try {
-      const csv = buildCsv(this.tasks, visibleColumns(this.available, this.layout), this.today);
+      // A BOM so Excel opens Japanese text correctly.
+      const csv = `﻿${buildCsv(this.tasks, visibleColumns(this.available, this.layout), this.today)}`;
       await this.deliver(new Blob([csv], { type: "text/csv;charset=utf-8" }), exportFileName(this.chartTitle(), "csv", this.today));
     } catch (e) {
       console.error(e);
-      new Notice(`Gantt: could not export the table - ${e.message}`);
+      new Notice(t("err.csv", { msg: e.message }));
     }
   }
 
@@ -855,105 +1113,235 @@ class GanttBlock extends MarkdownRenderChild {
     const ext = path.slice(dot);
     for (let i = 2; vault.getAbstractFileByPath(path); i++) path = `${stem} ${i}${ext}`;
     await vault.createBinary(path, await blob.arrayBuffer());
-    new Notice(`Gantt: saved ${path}`);
+    new Notice(t("n.savedFile", { path }));
   }
 
   showError(message) {
+    this.collapseExpanded();
     this.containerEl.empty();
-    const box = this.containerEl.createDiv({ cls: "epq-gantt-block" });
-    box.createDiv({ cls: "epq-gantt-error", text: `Gantt: ${message}` });
+    const box = this.containerEl.createDiv({ cls: "epq-gantt-block oge-block" });
+    box.dataset.ogTheme = this.plugin.state.theme;
+    box.createDiv({ cls: "epq-gantt-error", text: t("err.prefix", { msg: message }) });
+    this.blockEl = null;
+  }
+
+  // ---- Toolbar ------------------------------------------------------------------------------------------------------
+  shownButtons() {
+    const st = this.plugin.state;
+    if (st.toolbarMode === "custom") return new Set(Object.entries(st.toolbarButtons ?? {}).filter(([, on]) => on).map(([id]) => id));
+    return new Set(TOOLBAR_PRESETS[st.toolbarMode] ?? TOOLBAR_PRESETS.simple);
+  }
+
+  legendShown() {
+    const v = this.view().legend;
+    if (typeof v === "boolean") return v;
+    const st = this.plugin.state;
+    if (st.legend === "show") return true;
+    if (st.legend === "hide") return false;
+    return st.toolbarMode !== "simple";
+  }
+
+  toggleLegend() {
+    this.view({ legend: !this.legendShown() });
+    this.syncLegend();
+  }
+
+  syncLegend() {
+    this.legendEl?.toggleClass("is-hidden", !this.legendShown());
+    this.btn?.legend?.toggleClass("is-active", this.legendShown());
+  }
+
+  setScale(scale) {
+    this.state.scale = scale;
+    this.state.ppd = null;
+    this.view({ scale, ppd: null });
+    this.draw(true); // a new scale changes every x position, so jump to today
+    this.syncButtons();
+  }
+
+  setMode(mode) {
+    this.state.mode = mode;
+    this.view({ mode });
+    this.draw();
+    this.syncButtons();
+  }
+
+  // Pick the finest scale at which every task fits the visible width, and stretch it to fill that width.
+  fitAll() {
+    const host = this.lastDraw;
+    const view = this.hostEl?.querySelector(".epq-chart")?.clientWidth ?? 800;
+    const avail = Math.max(200, view - (host?.nameW ?? 200) - (host?.detailW ?? 0) - 4);
+    const marks = (this.opts.markers ?? []).map((m) => m.date);
+    let chosen = "year";
+    let ppd = null;
+    for (const scale of SCALES) {
+      const axis = makeAxis(this.visible, this.today, scale, this.opts.padding, undefined, marks);
+      const days = (axis.end - axis.start) / DAY;
+      if (days * PPD[scale] <= avail || scale === "year") { chosen = scale; ppd = avail / days; break; }
+    }
+    this.state.scale = chosen;
+    this.state.ppd = ppd;
+    this.view({ scale: chosen, ppd });
+    this.draw(false, { left: 0, top: this.scrollPos?.top ?? 0 });
+    this.syncButtons();
+  }
+
+  goToday() {
+    this.draw(true);
+  }
+
+  // Every command, so the ⋯ menu can offer the ones the toolbar hides.
+  commands(hasParents) {
+    const c = [
+      { id: "add", icon: "plus", label: t("tb.add"), tip: t("tip.add"), run: () => this.addTask(null, "end"), when: this.editable },
+      { id: "undo", icon: "undo-2", label: t("tb.undo"), tip: t("tip.undo"), run: () => this.undo(), iconOnly: true },
+      { id: "redo", icon: "redo-2", label: t("tb.redo"), tip: t("tip.redo"), run: () => this.redo(), iconOnly: true },
+      { id: "edit", icon: "pencil", label: t("tb.edit"), tip: t("tip.edit"), run: () => this.plugin.activateTask(this, null) },
+      { id: "today", icon: "calendar-check", label: t("tb.today"), tip: t("tip.today"), run: () => this.goToday() },
+      { id: "fit", icon: "maximize-2", label: t("tb.fit"), tip: t("tip.fit"), run: () => this.fitAll() },
+      { id: "expand", label: t("tb.expandAll"), run: () => this.setAllCollapsed(false), when: hasParents },
+      { id: "collapse", group: "expand", label: t("tb.collapseAll"), run: () => this.setAllCollapsed(true), when: hasParents },
+      { id: "table", label: t("tb.table"), tip: t("tip.table"), run: () => this.toggleTable() },
+      { id: "columns", label: t("tb.columns"), tip: t("tip.columns"), run: () => this.openColumns() },
+      { id: "sort", label: t("tb.sort"), tip: t("tip.sort"), run: () => this.openSort() },
+      { id: "filter", icon: "search", label: t("tb.filter"), tip: t("tip.filter"), run: () => this.openFilter() },
+      { id: "legend", icon: "list", label: t("tb.legend"), run: () => this.toggleLegend() },
+      { id: "print", icon: "printer", label: t("tb.print"), tip: t("tip.print"), run: () => this.print() },
+      { id: "export", icon: "download", label: t("tb.export"), tip: t("tip.export"), run: () => this.openExport() },
+      { id: "theme", icon: "palette", label: t("tb.theme"), tip: t("tip.theme"), run: () => this.openTheme() },
+      { id: "help", icon: "help-circle", label: t("tb.help"), tip: t("tip.help"), run: () => this.openHelp() },
+      { id: "reset", icon: "rotate-ccw", label: t("tb.reset"), tip: t("tip.reset"), run: () => this.resetToYaml() },
+      { id: "fullscreen", icon: "maximize", label: t("tb.fullscreen"), tip: t("tip.fullscreen"), run: () => this.toggleFullscreen() },
+      { id: "settings", icon: "settings", label: t("tb.settings"), tip: t("tip.settings"), run: () => { this.setExpanded(false); this.plugin.openSettings(); }, iconOnly: true },
+    ];
+    return c.filter((x) => x.when !== false);
   }
 
   buildToolbar(block, hasParents) {
     const bar = block.createDiv({ cls: "epq-gantt-toolbar" });
-    this.buttons = { scale: {}, mode: {} };
-
-    const group = (kind, items) => {
-      const g = bar.createDiv({ cls: "epq-gantt-group" });
-      for (const [value, label] of items) {
-        const btn = g.createEl("button", { text: label });
-        this.buttons[kind][value] = btn;
-        btn.addEventListener("click", () => {
-          this.state[kind] = value;
-          this.draw(kind === "scale"); // a new scale changes every x position, so jump to today
-          this.syncButtons();
-        });
-      }
-    };
-    group("scale", SCALE_LABELS);
-    group("mode", MODE_LABELS);
-
-    if (hasParents) {
-      const g = bar.createDiv({ cls: "epq-gantt-group" });
-      g.createEl("button", { text: "Expand all" }).addEventListener("click", () => this.setAllCollapsed(false));
-      g.createEl("button", { text: "Collapse all" }).addEventListener("click", () => this.setAllCollapsed(true));
-    }
-
-    const tbl = bar.createDiv({ cls: "epq-gantt-group" });
-    this.tableBtn = tbl.createEl("button", { text: "Table", attr: { title: "Show or hide the left-hand table" } });
-    this.tableBtn.addEventListener("click", () => this.toggleTable());
-    this.columnsBtn = tbl.createEl("button", { text: "Columns", attr: { title: "Choose, add and reorder table columns" } });
-    this.columnsBtn.addEventListener("click", () => this.openColumns());
     this.toolbarEl = bar;
+    this.btn = {};
+    this.buttons = { scale: {}, mode: {} };
+    const shown = this.shownButtons();
+    const cmds = this.commands(hasParents);
+    const byId = new Map(cmds.map((c) => [c.id, c]));
+    const simple = this.plugin.state.toolbarMode === "simple";
 
-    const arrange = bar.createDiv({ cls: "epq-gantt-group" });
-    this.sortBtn = arrange.createEl("button", { text: "Sort", attr: { title: "Sort the rows (or click a column heading)" } });
-    this.sortBtn.addEventListener("click", () => this.openSort());
+    const button = (parent, cmd, { iconOnly = cmd.iconOnly } = {}) => {
+      const b = parent.createEl("button", { cls: "epq-tb-btn", attr: { "aria-label": cmd.tip ?? cmd.label, title: cmd.tip ?? cmd.label } });
+      if (cmd.icon) setIcon(b.createSpan({ cls: "epq-btn-icon" }), cmd.icon);
+      if (!iconOnly || !cmd.icon) b.createSpan({ cls: "epq-btn-label", text: cmd.label });
+      if (iconOnly && cmd.icon) b.addClass("is-icon");
+      b.addEventListener("click", () => cmd.run());
+      this.btn[cmd.id] = b;
+      return b;
+    };
+    const group = (cls = "") => bar.createDiv({ cls: `epq-gantt-group ${cls}` });
 
-    const filter = bar.createDiv({ cls: "epq-gantt-filter" });
-    const box = filter.createEl("input", { type: "search", placeholder: "Filter tasks", attr: { "aria-label": "Filter tasks by name, notes or tag" } });
-    box.value = this.filter?.text ?? "";
-    box.addEventListener("input", () => { this.filter = { ...this.filter, text: box.value }; this.draw(); });
-    const tagList = allTags(this.tasks ?? []);
-    if (tagList.length) {
-      const pick = filter.createEl("select", { attr: { "aria-label": "Filter by tag" } });
-      pick.createEl("option", { value: "", text: "All tags" });
-      for (const t of tagList) pick.createEl("option", { value: t, text: `# ${t}` });
-      pick.value = this.filter?.tag ?? "";
-      pick.addEventListener("change", () => { this.filter = { ...this.filter, tag: pick.value }; this.draw(); });
+    const g1 = group();
+    for (const id of ["add", "undo", "redo", "edit"]) if (shown.has(id) && byId.has(id)) button(g1, byId.get(id), { iconOnly: id === "undo" || id === "redo" });
+    if (this.btn.edit && simple) this.btn.edit.addClass("is-primary");
+    const g2 = group();
+    for (const id of ["today", "fit"]) if (shown.has(id)) button(g2, byId.get(id), { iconOnly: false });
+
+    if (shown.has("scale")) {
+      const g = group("epq-seg-group");
+      for (const s of SCALES) {
+        const b = g.createEl("button", { text: t(`tb.${s}`) });
+        this.buttons.scale[s] = b;
+        b.addEventListener("click", () => this.setScale(s));
+      }
     }
+    if (shown.has("mode")) {
+      const g = group("epq-seg-group");
+      for (const [m, key] of MODES) {
+        const b = g.createEl("button", { text: t(key) });
+        this.buttons.mode[m] = b;
+        b.addEventListener("click", () => this.setMode(m));
+      }
+    }
+    if (hasParents && shown.has("expand")) {
+      const g = group();
+      button(g, byId.get("expand"));
+      button(g, byId.get("collapse"));
+    }
+    const g3 = group();
+    for (const id of ["table", "columns", "sort"]) if (shown.has(id)) button(g3, byId.get(id), { iconOnly: false });
+    if (shown.has("filter")) this.buildFilter(bar);
 
-    const tail = bar.createDiv({ cls: "epq-gantt-group epq-gantt-tail" });
-    tail.createEl("button", { text: "Today", attr: { title: "Scroll to today" } }).addEventListener("click", () => this.draw(true));
-    const edit = tail.createEl("button", { text: "Edit", cls: "is-primary", attr: { title: "Edit this chart with forms or YAML" } });
-    edit.addEventListener("click", () => this.plugin.activateTask(this, null));
-    this.legendBtn = tail.createEl("button", { text: "Legend" });
-    this.legendBtn.addEventListener("click", async () => {
-      const show = !this.plugin.state.legend;
-      await this.plugin.setLegend(show);
-      this.plugin.applyLegendEverywhere();
-    });
-    tail.createEl("button", { text: "Print", attr: { title: "Print the whole chart (or save it as a PDF)" } }).addEventListener("click", () => this.print());
-    this.exportBtn = tail.createEl("button", { text: "Export", attr: { title: "Export as PNG, SVG or CSV" } });
-    this.exportBtn.addEventListener("click", () => this.openExport());
-    this.fullBtn = tail.createEl("button", { text: "Full screen" });
-    this.fullBtn.addEventListener("click", () => this.toggleFullscreen());
-    this.themeBtn = tail.createEl("button", { text: "Theme", attr: { title: "Colour theme and custom CSS" } });
-    this.themeBtn.addEventListener("click", () => this.openTheme());
-    tail.createEl("button", { text: "Help", attr: { title: "Help, about and credits" } }).addEventListener("click", () => this.openHelp());
-    const reset = tail.createEl("button", { text: "Reset", attr: { title: "Back to the chart as the YAML describes it" } });
-    reset.addEventListener("click", () => {
-      this.userSort = undefined;
-      this.filter = { text: "", tag: "" };
-      this.height = undefined;
-      this.render();
-    });
+    const tail = group("epq-gantt-tail");
+    for (const id of ["legend", "print", "export", "theme", "help", "reset", "fullscreen", "settings"]) {
+      if (shown.has(id)) button(tail, byId.get(id), { iconOnly: simple ? id !== "fullscreen" : id === "settings" });
+    }
+    // ⋯ : everything the toolbar does not show, so no feature is ever out of reach.
+    const more = tail.createEl("button", { cls: "epq-tb-btn is-icon epq-more", attr: { "aria-label": t("tip.more"), title: t("tip.more") } });
+    setIcon(more, "more-horizontal");
+    more.addEventListener("click", (e) => this.moreMenu(e, cmds, shown, hasParents));
+    this.btn.more = more;
+    if (!bar.querySelector(".epq-seg-group, .epq-tb-btn:not(.epq-more)")) bar.addClass("is-minimal");
     this.syncButtons();
+  }
+
+  moreMenu(evt, cmds, shown, hasParents) {
+    const menu = new Menu();
+    const hidden = (id) => !shown.has(id === "collapse" ? "expand" : id);
+    if (!shown.has("scale")) {
+      for (const s of SCALES) menu.addItem((it) => it.setTitle(t(`tb.${s}`)).setChecked(this.state.scale === s).onClick(() => this.setScale(s)));
+      menu.addSeparator();
+    }
+    if (!shown.has("mode")) {
+      for (const [m, key] of MODES) menu.addItem((it) => it.setTitle(t(key)).setChecked(this.state.mode === m).onClick(() => this.setMode(m)));
+      menu.addSeparator();
+    }
+    let any = false;
+    for (const c of cmds) {
+      if (!hidden(c.id) || (c.id === "expand" || c.id === "collapse") && !hasParents) continue;
+      any = true;
+      menu.addItem((it) => {
+        it.setTitle(c.id === "fullscreen" && this.isFull() ? t("tb.exitFullscreen") : c.label).onClick(() => c.run());
+        if (c.icon) it.setIcon(c.icon);
+        if (c.id === "legend") it.setChecked(this.legendShown());
+        if (c.id === "table") it.setChecked(!!this.showTable);
+      });
+    }
+    if (any) menu.addSeparator();
+    menu.addItem((it) => it.setTitle(t("tb.resetView")).setIcon("eraser").onClick(() => this.resetView()));
+    menu.showAtMouseEvent(evt);
   }
 
   syncButtons() {
     for (const kind of ["scale", "mode"]) {
-      for (const [value, btn] of Object.entries(this.buttons[kind])) {
-        btn.toggleClass("is-active", this.state[kind] === value);
-      }
+      for (const [value, b] of Object.entries(this.buttons?.[kind] ?? {})) b.toggleClass("is-active", this.state[kind] === value);
     }
-    this.legendBtn?.toggleClass("is-active", !!this.plugin.state.legend);
-    this.syncTableButton();
-    this.syncSortButton();
+    this.btn?.table?.toggleClass("is-active", !!this.showTable);
+    this.btn?.fit?.toggleClass("is-active", !!this.state.ppd);
+    if (this.btn?.sort) {
+      this.btn.sort.toggleClass("is-active", !!this.sort);
+      const lab = this.btn.sort.querySelector(".epq-btn-label");
+      if (lab) lab.textContent = this.sort ? `${t("tb.sort")} ${this.sort.dir === "desc" ? "▼" : "▲"}` : t("tb.sort");
+    }
+    const filtered = !!this.filter?.text?.trim() || !!this.filter?.tag;
+    this.btn?.filter?.toggleClass("is-active", filtered);
+    this.btn?.legend?.toggleClass("is-active", this.legendShown());
+    const hist = this.plugin.historyFor(this.viewKey());
+    if (this.btn?.undo) this.btn.undo.disabled = !hist.undo.length;
+    if (this.btn?.redo) this.btn.redo.disabled = !hist.redo.length;
+    this.syncFullButton();
   }
 
-  syncTableButton() {
-    this.tableBtn?.toggleClass("is-active", !!this.showTable);
+  // Back to the chart as the YAML describes it: forget sorting, filtering, height and this chart's saved view.
+  resetToYaml() {
+    this.userSort = undefined;
+    this.filter = { text: "", tag: "" };
+    this.height = undefined;
+    this.scrollPos = null;
+    this.plugin.resetView(this.viewKey());
+    this.render();
+  }
+
+  resetView() {
+    this.resetToYaml();
+    new Notice(t("n.viewReset"));
   }
 
   buildLegend(block, opts) {
@@ -966,135 +1354,578 @@ class GanttBlock extends MarkdownRenderChild {
     };
 
     const bars = legend.createDiv({ cls: "epq-gantt-legend-group" });
-    bars.createSpan({ cls: "epq-gantt-legend-title", text: "Bars" });
-    item(bars, "sw sw-plan", "Planned");
-    item(bars, "sw sw-actual", "Actual (striped, over planned)");
-    if (opts.progress) item(bars, "sw sw-progress", "Progress (started, no end - to today)");
-    item(bars, "sw sw-today", "Today");
-    if (opts.markers?.length) item(bars, "sw sw-marker", "Marker (deadline, holiday...)");
+    bars.createSpan({ cls: "epq-gantt-legend-title", text: t("lg.bars") });
+    item(bars, "sw sw-plan", t("lg.planned"));
+    item(bars, "sw sw-actual", t("lg.actual"));
+    if (opts.progress) item(bars, "sw sw-progress", t("lg.progress"));
+    item(bars, "sw sw-today", t("lg.today"));
+    if (opts.markers?.length) item(bars, "sw sw-marker", t("lg.marker"));
 
     const text = legend.createDiv({ cls: "epq-gantt-legend-group" });
-    text.createSpan({ cls: "epq-gantt-legend-title", text: "Task text" });
-    item(text, "dot", "Not started", "background:var(--tsg-not-started-fg-color)");
-    item(text, "dot", "In progress", "background:var(--tsg-in-progress-fg-color)");
-    item(text, "dot", "Overdue", "background:var(--tsg-overdue-fg-color)");
-    item(text, "dot", "Completed", "background:var(--tsg-completed-fg-color)");
-    item(text, "dot", "Completed late", "background:var(--tsg-completed-late-fg-color)");
+    text.createSpan({ cls: "epq-gantt-legend-title", text: t("lg.text") });
+    for (const [st, v] of [["idle", "not-started"], ["progress", "in-progress"], ["overdue", "overdue"], ["done", "completed"], ["late", "completed-late"]]) {
+      item(text, "dot", t(`st.${st}`), `background:var(--tsg-${v}-fg-color)`);
+    }
+
+    const s = this.plugin.state;
+    if (s.shadeDays && (s.saturday || s.sunday || s.japaneseHolidays || this.plugin.companyHolidays().length)) {
+      const days = legend.createDiv({ cls: "epq-gantt-legend-group" });
+      if (s.saturday) item(days, "sw sw-day epq-day-saturday", t("lg.saturday"));
+      if (s.sunday || s.japaneseHolidays) item(days, "sw sw-day epq-day-sunday", t("lg.sunday"));
+      if (this.plugin.companyHolidays().length) item(days, "sw sw-day epq-day-company", t("lg.companyHoliday"));
+    }
 
     const note = legend.createDiv({ cls: "epq-gantt-legend-note" });
-    note.createSpan({ text: "A one-date actual, " });
+    note.createSpan({ text: t("lg.note1") });
     note.createEl("code", { text: "fact: [date]" });
-    note.createSpan({ text: ", shows as a progress bar from that date to today." });
+    note.createSpan({ text: t("lg.note2") });
     return legend;
+  }
+
+  // ---- Editing on the chart -----------------------------------------------------------------------------------------
+  rowOf(canon, id) {
+    return rowAt(canon.rows, pathFromId(id));
+  }
+
+  // Run `mutate(canon)` on a fresh copy of the chart and save the result into the note. `then(canon)` may return the id
+  // of a task to start renaming.
+  async edit(mutate, { renameId = null } = {}) {
+    if (!this.editable) { new Notice(t("n.notEditable")); return false; }
+    ops.copySuffix = t("ve.copySuffix");
+    let canon;
+    try {
+      canon = canonWithIds(parseYaml(normalizeYaml(this.source)));
+      if (mutate(canon) === false) return false;
+    } catch (e) {
+      console.error(e);
+      return false;
+    }
+    const { text, exact } = patchSource(this.source, canon, (s) => parseYaml(s));
+    if (text.trim() === this.source.trim()) return false;
+    if (!exact) new Notice(t("n.reformatted"));
+    if (renameId) this.pendingRename = renameId;
+    return this.commit(text);
+  }
+
+  async commit(text, { record = true } = {}) {
+    const before = this.source;
+    this.plugin.putCarry(this.viewKey(), {
+      filter: this.filter, userSort: this.userSort, scrollPos: this.scrollPos, selectedId: this.selectedId,
+      pendingRename: this.pendingRename, height: this.height, full: this.isFull(),
+    });
+    const ok = await this.plugin.saveBlock(this, before, text);
+    if (!ok) { this.pendingRename = null; this.plugin.takeCarry(this.viewKey()); return false; }
+    if (record) {
+      const hist = this.plugin.historyFor(this.viewKey());
+      hist.undo.push({ before, after: text });
+      if (hist.undo.length > MAX_HISTORY) hist.undo.shift();
+      hist.redo = [];
+    }
+    if (!this.dead) {
+      this.source = text;
+      this.render();
+    }
+    return true;
+  }
+
+  async undo() {
+    const hist = this.plugin.historyFor(this.viewKey());
+    const step = hist.undo[hist.undo.length - 1];
+    if (!step) { new Notice(t("n.noUndo")); return; }
+    if (step.after.trim() !== this.source.trim()) { hist.undo = []; hist.redo = []; new Notice(t("n.undoConflict")); this.syncButtons(); return; }
+    hist.undo.pop();
+    if (await this.commit(step.before, { record: false })) hist.redo.push(step);
+    else hist.undo.push(step);
+    this.syncButtons();
+  }
+
+  async redo() {
+    const hist = this.plugin.historyFor(this.viewKey());
+    const step = hist.redo[hist.redo.length - 1];
+    if (!step) { new Notice(t("n.noRedo")); return; }
+    if (step.before.trim() !== this.source.trim()) { hist.undo = []; hist.redo = []; new Notice(t("n.undoConflict")); this.syncButtons(); return; }
+    hist.redo.pop();
+    if (await this.commit(step.after, { record: false })) hist.undo.push(step);
+    else hist.redo.push(step);
+    this.syncButtons();
+  }
+
+  newRow() {
+    const start = this.today;
+    return { ...emptyRow(t("cm.newTask")), plan: [[isoDate(start), isoDate(addDays(start, 4))]] };
+  }
+
+  // where: "end" (toolbar), "above", "below", "child"
+  addTask(id, where) {
+    let newId = null;
+    if (id && where === "child") this.collapsed.delete(id);
+    return this.edit((c) => {
+      const row = this.newRow();
+      if (!id || where === "end") { const p = ops.add(c.rows, null, { row }); newId = `r.${p.join(".")}`; }
+      else {
+        const path = pathFromId(id);
+        let p;
+        if (where === "child") p = ops.add(c.rows, path, { child: true, row });
+        else if (where === "below") p = ops.add(c.rows, path, { row });
+        else {
+          const list = path.length === 1 ? c.rows : rowAt(c.rows, path.slice(0, -1)).children;
+          list.splice(path[path.length - 1], 0, row);
+          p = path;
+        }
+        newId = `r.${p.join(".")}`;
+      }
+      this.pendingRename = newId;
+    }, { renameId: null }).then((ok) => { if (!ok) this.pendingRename = null; return ok; });
+  }
+
+  removeTask(id) {
+    const task = this.info.get(id);
+    if (!task) return;
+    const kids = this.tasks.filter((x) => x.id.startsWith(`${id}.`)).length;
+    if (kids && !window.confirm(t("cm.deleteConfirm", { name: task.name, n: kids }))) return;
+    this.selectedId = null;
+    this.edit((c) => { ops.remove(c.rows, pathFromId(id)); });
+  }
+
+  dragBar(id, { fact, seg }, dS, dE) {
+    const task = this.info.get(id);
+    if (!task) return;
+    const segs = fact ? factSegsOf(task) : planSegsOf(task);
+    const target = segs[seg];
+    if (!target) return;
+    this.edit((c) => {
+      const row = this.rowOf(c, id);
+      const ranges = fact ? row.fact : row.plan;
+      const k = rawIndex(ranges, target, { fact, today: this.today });
+      if (k < 0) return false;
+      const open = fact && k === ranges.length - 1 && (ranges[k][1] == null || ranges[k][1] === "");
+      ranges[k] = shiftRange(ranges[k], dS, dE, { open, today: this.today });
+    });
+  }
+
+  // Drop a dragged row into the gap above visible row `gap` (or at the very end), as a sibling of that row.
+  dropRow(id, gap) {
+    const vis = this.visible;
+    const target = vis[gap];
+    if (target && (target.id === id || target.id.startsWith(`${id}.`))) return;
+    this.edit((c) => {
+      const moving = this.rowOf(c, id);
+      const anchor = target ? this.rowOf(c, target.id) : null;
+      const from = locate(c.rows, moving);
+      from.list.splice(from.index, 1);
+      if (!anchor) { c.rows.push(moving); return; }
+      const to = locate(c.rows, anchor);
+      to.list.splice(to.index, 0, moving);
+    });
+  }
+
+  taskMenu(evt, id) {
+    const task = this.info.get(id);
+    if (!task) return;
+    const menu = new Menu();
+    const can = this.editable;
+    const path = pathFromId(id);
+    const siblings = path.length === 1 ? this.doc.rows.length : (this.tasks.filter((x) => x.parentId === task.parentId)).length;
+    const idx = path[path.length - 1];
+    const item = (title, icon, run, enabled = true) => menu.addItem((it) => { it.setTitle(title).setIcon(icon).onClick(run); if (!enabled) it.setDisabled(true); });
+    item(t("cm.edit"), "pencil", () => (can ? this.openQuickEdit(id, evt) : this.plugin.activateTask(this, id)));
+    item(t("ed.title") + "…", "file-edit", () => this.plugin.activateTask(this, id));
+    if (can) {
+      item(t("cm.rename"), "text-cursor-input", () => this.startRenameById(id));
+      item(t("cm.duplicate"), "copy", () => this.edit((c) => { ops.duplicate(c.rows, pathFromId(id)); }));
+      menu.addSeparator();
+      item(t("cm.addAbove"), "arrow-up-to-line", () => this.addTask(id, "above"));
+      item(t("cm.addBelow"), "arrow-down-to-line", () => this.addTask(id, "below"));
+      item(t("cm.addChild"), "corner-down-right", () => this.addTask(id, "child"));
+      menu.addSeparator();
+      item(t("cm.moveUp"), "arrow-up", () => this.edit((c) => { ops.move(c.rows, pathFromId(id), -1); }), idx > 0);
+      item(t("cm.moveDown"), "arrow-down", () => this.edit((c) => { ops.move(c.rows, pathFromId(id), 1); }), idx < siblings - 1);
+      item(t("cm.indent"), "indent", () => this.edit((c) => { ops.indent(c.rows, pathFromId(id)); }), idx > 0);
+      item(t("cm.outdent"), "outdent", () => this.edit((c) => { ops.outdent(c.rows, pathFromId(id)); }), path.length > 1);
+      menu.addSeparator();
+      item(t("cm.color"), "palette", () => this.openColorPicker(id, evt));
+      menu.addSeparator();
+      menu.addItem((it) => { it.setTitle(t("cm.delete")).setIcon("trash-2").onClick(() => this.removeTask(id)); it.dom?.addClass?.("is-warning"); it.setWarning?.(true); });
+    }
+    menu.showAtMouseEvent(evt);
+  }
+
+  openColorPicker(id, evt) {
+    const task = this.info.get(id);
+    this.openPopover({ x: evt.clientX, y: evt.clientY }, "is-colors", (pop) => {
+      pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("cm.color") });
+      const grid = pop.createDiv({ cls: "epq-swatches" });
+      const set = (color) => { this.closePopover(); this.edit((c) => { this.rowOf(c, id).color = color; }); };
+      for (const c of SWATCHES) {
+        const b = grid.createEl("button", { cls: `epq-swatch${task?.color === c ? " is-active" : ""}`, attr: { "aria-label": c, title: c } });
+        b.style.background = c;
+        b.addEventListener("click", () => set(c));
+      }
+      const row = pop.createDiv({ cls: "epq-pop-row" });
+      const custom = row.createEl("input", { type: "color" });
+      custom.value = /^#[0-9a-f]{6}$/i.test(task?.color ?? "") ? task.color : "#4c8dff";
+      row.createEl("button", { text: t("cm.colorCustom") }).addEventListener("click", () => set(custom.value));
+      pop.createEl("button", { cls: "epq-pop-wide", text: t("cm.colorDefault") }).addEventListener("click", () => set(""));
+    });
+  }
+
+  // Double-click a bar: name, dates, progress and colour in a small panel, without leaving the chart.
+  openQuickEdit(id, evt) {
+    let canon;
+    try { canon = canonWithIds(parseYaml(normalizeYaml(this.source))); } catch { return; }
+    const row = this.rowOf(canon, id);
+    const task = this.info.get(id);
+    if (!row || !task) return;
+    const today = this.today;
+    const first = (ranges, fact) => {
+      if (ranges.length > 1) return { multi: true };
+      const r = ranges[0];
+      if (!r) return { start: "", end: "" };
+      const open = fact && (r[1] == null || r[1] === "");
+      const x = resolveRange(r, { open: false, today });
+      return { start: x ? isoDate(x.start) : "", end: open ? "" : x ? isoDate(x.end) : "", raw: r };
+    };
+    const plan = first(row.plan, false);
+    const fact = first(row.fact, true);
+    const inputs = {};
+    const pop = this.openPopover({ x: evt.clientX, y: evt.clientY }, "is-quick", (p) => {
+      p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("qe.title") });
+      const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
+      inputs.name = field(t("qe.name")).createEl("input", { type: "text", cls: "epq-qe-name" });
+      inputs.name.value = row.label;
+      const dates = (label, v, key, isFact) => {
+        const r = field(label);
+        if (v.multi) { r.createSpan({ cls: "epq-qe-note", text: t("qe.multi") }); return; }
+        const a = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.start")}` } });
+        r.createSpan({ text: "–" });
+        const b = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.end")}`, title: isFact ? t("qe.open") : "" } });
+        a.value = v.start;
+        b.value = v.end;
+        inputs[key] = [a, b];
+      };
+      if (!task.planDerived || row.plan.length) dates(t("qe.planned"), plan, "plan", false);
+      if (!task.factDerived || row.fact.length) dates(t("qe.actual"), fact, "fact", true);
+      const pr = field(t("qe.progress"));
+      inputs.progress = pr.createEl("input", { type: "number", attr: { min: "0", max: "100", step: "5", placeholder: t("qe.auto") } });
+      inputs.progress.value = row.progress === "" ? "" : String(parseFloat(row.progress) || 0);
+      pr.createSpan({ text: "%" });
+      const cr = field(t("qe.color"));
+      inputs.color = cr.createEl("input", { type: "color" });
+      inputs.color.value = /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : "#4c8dff";
+      inputs.colorOn = cr.createEl("input", { type: "checkbox", attr: { "aria-label": t("qe.color") } });
+      inputs.colorOn.checked = !!row.color;
+      inputs.color.addEventListener("input", () => { inputs.colorOn.checked = true; });
+      const acts = p.createDiv({ cls: "epq-qe-actions" });
+      acts.createEl("button", { text: t("qe.details") }).addEventListener("click", () => { this.closePopover(); this.plugin.activateTask(this, id); });
+      acts.createEl("button", { cls: "mod-warning", text: t("qe.delete") }).addEventListener("click", () => { this.closePopover(); this.removeTask(id); });
+      acts.createDiv({ cls: "epq-qe-gap" });
+      acts.createEl("button", { text: t("qe.cancel") }).addEventListener("click", () => this.closePopover());
+      acts.createEl("button", { cls: "mod-cta", text: t("qe.save") }).addEventListener("click", () => save());
+      p.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); save(); }
+      });
+    });
+    // null = left as it was; [] = cleared; otherwise one range.
+    const range = (v, key) => {
+      const pair = inputs[key];
+      if (!pair) return null;
+      let [a, b] = pair.map((x) => x.value);
+      if (a === v.start && b === v.end) return null;
+      if (!a) return [];
+      if (!b) return [[a]];
+      if (b < a) [a, b] = [b, a];
+      return [[a, b]];
+    };
+    const save = () => {
+      const name = inputs.name.value.trim();
+      const planR = range(plan, "plan");
+      const factR = range(fact, "fact");
+      const pv = inputs.progress.value.trim();
+      const before = row.progress === "" ? "" : String(parseFloat(row.progress) || 0);
+      const color = inputs.colorOn.checked ? inputs.color.value : "";
+      this.closePopover();
+      this.edit((c) => {
+        const r = this.rowOf(c, id);
+        if (name) r.label = name;
+        if (planR) r.plan = planR;
+        if (factR) r.fact = factR;
+        if (pv !== before) r.progress = pv === "" ? "" : String(Math.max(0, Math.min(100, Math.round(Number(pv)))));
+        if (color.toLowerCase() !== String(row.color).toLowerCase()) r.color = color;
+      });
+    };
+    pop?.querySelector(".epq-qe-name")?.focus();
   }
 }
 
 export default class EpqGanttPlugin extends Plugin {
   async onload() {
     const saved = (await this.loadData()) ?? {};
-    this.state = { legend: true, table: true, layout: null, widths: {}, theme: DEFAULT_THEME, customCss: "", ...saved, output: { ...DEFAULT_OUTPUT, ...saved.output } };
-    if (!THEMES.some((t) => t.id === this.state.theme) || (this.standalone && getTheme(this.state.theme).obsidianOnly)) this.state.theme = DEFAULT_THEME;
-    this.blocks = new Set(); // live charts, so a layout change shows up in every open chart
+    const { views, ...rest } = saved;
+    this.state = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      ...rest,
+      colors: { ...DEFAULT_SETTINGS.colors, ...(rest.colors ?? {}) },
+      toolbarButtons: { ...DEFAULT_SETTINGS.toolbarButtons, ...(rest.toolbarButtons ?? {}) },
+      output: { ...DEFAULT_OUTPUT, ...(rest.output ?? {}) },
+    };
+    if (!THEMES.some((x) => x.id === this.state.theme)) this.state.theme = DEFAULT_THEME;
+    this.views = views && typeof views === "object" ? views : {};
+    this.history = new Map(); // per chart, this session only
+    this.carry = new Map();
+    this.blocks = new Set(); // live charts
+    this.applyLocale(false);
     installThemeStyles(document, this.state.customCss);
+    this.addSettingTab(new GanttSettingTab(this.app, this));
 
-    const processor = (source, el, ctx) => ctx.addChild(new GanttBlock(el, source, this, ctx));
-    this.registerMarkdownCodeBlockProcessor("epq-gantt", processor);
-    try {
-      // Plain ```gantt blocks. If another plugin already owns "gantt", use ```epq-gantt instead.
-      this.registerMarkdownCodeBlockProcessor("gantt", processor);
-    } catch (e) {
-      console.warn('Gantt: could not claim the "gantt" block; use ```epq-gantt', e);
+    const processor = (lang) => (source, el, ctx) => ctx.addChild(new GanttBlock(el, source, this, ctx, lang));
+    this.claimed = [];
+    for (const lang of ["gantt-enhanced", "gantt", "epq-gantt"]) {
+      try {
+        this.registerMarkdownCodeBlockProcessor(lang, processor(lang));
+        this.claimed.push(lang);
+      } catch (e) {
+        console.warn(`OpenGantt Enhanced: could not claim \`\`\`${lang} (another plugin owns it)`, e);
+      }
     }
+
+    // Follow Obsidian: theme switches (light/dark, Minimal settings) and file renames.
+    this.registerEvent(this.app.workspace.on("css-change", () => this.refreshAll()));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.renameViews(oldPath, file.path)));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.dropViews(file.path)));
+    this.app.workspace.onLayoutReady(() => {
+      if (this.originalEnabled()) new Notice(t("n.conflictOriginal"), 10000);
+    });
   }
 
-  // The version, from manifest.json (Obsidian) or package.json (the standalone build), which are kept in sync.
+  onunload() {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = 0; this.saveData(this.serial()); }
+    for (const b of [...this.blocks]) { b.collapseExpanded(); b.closePopover(); b.disposePrintFrame(); }
+    document.getElementById("oge-themes")?.remove();
+    document.getElementById("oge-custom-css")?.remove();
+  }
+
+  originalEnabled() {
+    return !!this.app.plugins?.enabledPlugins?.has?.("gantt");
+  }
+
+  // The version, from manifest.json.
   get version() {
-    return this.manifest?.version ?? globalThis.__GANTT_VERSION__ ?? "";
+    return this.manifest?.version ?? "";
   }
 
   get standalone() {
-    return !!globalThis.__GANTT_STANDALONE__;
+    return false;
+  }
+
+  applyLocale(rerender = true) {
+    setLocale(resolveLocale(this.state.language));
+    ops.copySuffix = t("ve.copySuffix");
+    if (rerender) this.refreshAll();
+  }
+
+  companyHolidays() {
+    const text = this.state.companyHolidays ?? "";
+    if (this._companyText !== text) { this._companyText = text; this._company = parseCompanyHolidays(text); }
+    return this._company;
+  }
+
+  refreshAll() {
+    for (const b of this.blocks) b.refresh();
+  }
+
+  serial() {
+    return { ...this.state, views: this.views };
+  }
+
+  async saveState() {
+    await this.saveData(this.serial());
+  }
+
+  // View state changes often (every scroll), so it is written at most every couple of seconds.
+  queueSave() {
+    if (this.saveTimer) return;
+    this.saveTimer = window.setTimeout(() => { this.saveTimer = 0; this.saveData(this.serial()); }, 1500);
+  }
+
+  updateView(key, patch) {
+    const cur = this.views[key] ?? {};
+    const next = { ...cur, ...patch, at: Date.now() };
+    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+    this.views[key] = next;
+    const keys = Object.keys(this.views);
+    if (keys.length > MAX_VIEWS) {
+      keys.sort((a, b) => (this.views[a].at ?? 0) - (this.views[b].at ?? 0));
+      for (const k of keys.slice(0, keys.length - MAX_VIEWS)) delete this.views[k];
+    }
+    this.queueSave();
+  }
+
+  resetView(key) {
+    delete this.views[key];
+    this.queueSave();
+  }
+
+  async clearViews() {
+    this.views = {};
+    await this.saveState();
+    this.refreshAll();
+  }
+
+  renameViews(oldPath, newPath) {
+    let changed = false;
+    for (const k of Object.keys(this.views)) {
+      if (k.startsWith(`${oldPath}#`)) { this.views[`${newPath}${k.slice(oldPath.length)}`] = this.views[k]; delete this.views[k]; changed = true; }
+    }
+    for (const [k, v] of [...this.history]) {
+      if (k.startsWith(`${oldPath}#`)) { this.history.set(`${newPath}${k.slice(oldPath.length)}`, v); this.history.delete(k); }
+    }
+    if (changed) this.queueSave();
+  }
+
+  dropViews(path) {
+    let changed = false;
+    for (const k of Object.keys(this.views)) if (k.startsWith(`${path}#`)) { delete this.views[k]; changed = true; }
+    if (changed) this.queueSave();
+  }
+
+  // State handed from a chart block to the block Obsidian draws in its place after a save (kept a few seconds).
+  putCarry(key, state) {
+    this.carry.set(key, { ...state, at: Date.now() });
+  }
+
+  takeCarry(key) {
+    const c = this.carry.get(key);
+    this.carry.delete(key);
+    return c && Date.now() - c.at < 10000 ? c : null;
+  }
+
+  historyFor(key) {
+    if (!this.history.has(key)) this.history.set(key, { undo: [], redo: [] });
+    return this.history.get(key);
+  }
+
+  async resetSettings() {
+    const output = { ...DEFAULT_OUTPUT };
+    this.state = { ...structuredClone(DEFAULT_SETTINGS), output };
+    await this.saveState();
+    installThemeStyles(document, "");
+    this.applyLocale();
+  }
+
+  openSettings() {
+    const setting = this.app.setting;
+    if (!setting) return;
+    setting.open();
+    setting.openTabById?.(this.manifest.id);
   }
 
   async setTheme(id) {
     this.state.theme = id;
-    await this.saveData(this.state);
-    this.applyThemeEverywhere();
+    await this.saveState();
+    this.refreshAll();
   }
 
   async setCustomCss(css) {
     this.state.customCss = css;
-    await this.saveData(this.state);
+    await this.saveState();
     installThemeStyles(document, css);
-    this.applyThemeEverywhere();
+    this.refreshAll();
   }
 
-  applyThemeEverywhere() {
-    this.onThemeChange?.(this.state.theme); // the standalone app themes its own page too
-    for (const b of this.blocks) b.applyTheme();
-  }
-
-  // Column widths are shared by every chart, like the column layout.
-  async persistWidths(source) {
-    this.state.widths = { ...source.widths };
-    await this.saveData(this.state);
-    for (const b of this.blocks) if (b !== source) b.adoptSavedView();
-  }
-
-  // Double-click on a task name, or the Edit button (id = null). The standalone app replaces this to switch its editor
-  // pane; in Obsidian it opens the editor in a dialog.
+  // Double-click on a task name (when direct editing is off), the Edit button (id = null) or "More…": the form and
+  // YAML editors in a dialog.
   activateTask(block, id) {
-    if (this.onTaskActivate) return this.onTaskActivate(block, id);
     this.openEditorDialog(block, id);
   }
 
   openEditorDialog(block, id) {
+    block.setExpanded(false);
     let work = block.source;
-    const parse = (t) => parseYaml(normalizeYaml(t));
+    let typed = false; // the YAML tab was edited by hand: save that text as it is
+    const parse = (x) => parseYaml(normalizeYaml(x));
     const yaml = createCodeEditor({
       value: work,
-      onInput: (t) => {
-        work = t;
-        try { parse(t); yaml.setError(0); } catch (e) { yaml.setError((e.mark?.line ?? -1) + 1); }
+      onInput: (x) => {
+        work = x;
+        typed = true;
+        try { parse(x); yaml.setError(0); } catch (e) { yaml.setError((e.mark?.line ?? -1) + 1); }
       },
     });
-    const visual = createVisualEditor({ parse, setText: (t) => { work = t; yaml.setValue(t); } });
-    const save = h("button", { class: "epq-vis-btn is-primary", text: "Save to note", onclick: async () => { if (await this.writeBack(block, work)) dlg.close(); } });
-    const copy = h("button", { class: "epq-vis-btn", text: "Copy YAML", onclick: async () => { try { await navigator.clipboard.writeText(work); new Notice("Copied the YAML."); } catch { new Notice("Couldn't copy."); } } });
-    const cancel = h("button", { class: "epq-vis-btn", text: "Cancel", onclick: () => dlg.close() });
+    const visual = createVisualEditor({ parse, setText: (x) => { work = x; yaml.setValue(x); } });
+    const save = h("button", { class: "epq-vis-btn is-primary", text: t("ed.save"), onclick: async () => {
+      if (work.trim() === block.source.trim()) { dlg.close(); return; }
+      let text = work;
+      if (!typed) {
+        // Only the forms were used: keep the note's own layout and comments where the change allows it.
+        try {
+          const r = patchSource(block.source, canonicalDoc(parse(work)), (x) => parseYaml(x));
+          text = r.text;
+        } catch { text = work; }
+      }
+      if (await block.commit(text)) dlg.close();
+    } });
+    const copy = h("button", { class: "epq-vis-btn", text: t("ed.copy"), onclick: async () => { try { await navigator.clipboard.writeText(work); new Notice(t("n.copied")); } catch { new Notice(t("n.copyFailed")); } } });
+    const cancel = h("button", { class: "epq-vis-btn", text: t("ed.cancel"), onclick: () => dlg.close() });
     const dlg = openDialog({
-      title: "Edit chart", wide: true, themeId: this.state.theme, start: "visual", footer: [copy, cancel, save],
+      title: t("ed.title"), wide: true, themeId: this.state.theme, start: "visual", footer: [copy, cancel, save],
+      onClose: () => yaml.destroy(),
       tabs: [
-        { id: "visual", label: "Visual", render: (el) => { el.append(visual.el); visual.load(work); if (id) visual.select(pathFromId(id)); } },
-        { id: "yaml", label: "YAML", render: (el) => { el.append(yaml.el); yaml.setValue(work); yaml.focus(); } },
+        { id: "visual", label: t("ed.visual"), render: (el) => { el.append(visual.el); visual.load(work); if (id) visual.select(pathFromId(id)); } },
+        { id: "yaml", label: t("ed.yaml"), render: (el) => { el.append(yaml.el); yaml.setValue(work); yaml.focus(); } },
       ],
     });
   }
 
-  // Puts new YAML back into the ```gantt block it came from, leaving the rest of the note alone.
-  async writeBack(block, newSource) {
-    const body = String(newSource).replace(/\s+$/, "");
+  // Puts new YAML into the chart block it came from, leaving the rest of the note alone. The block is found by its
+  // position (and checked to still hold `oldText`), or else by searching the note for a chart block holding exactly
+  // `oldText`. If neither works, nothing is written.
+  async saveBlock(block, oldText, newText) {
+    const body = String(newText).replace(/\s+$/, "");
+    const want = String(oldText).trim();
     try {
-      const info = block.ctx?.getSectionInfo?.(block.containerEl);
       const file = this.app.vault.getAbstractFileByPath(block.ctx?.sourcePath ?? "");
-      if (!info || !file) throw new Error("this block's place in the note could not be found (try the reading view)");
-      let ok = true;
+      if (!(file instanceof TFile)) throw new Error(t("n.notFound"));
+      let info = null;
+      try { info = block.ctx?.getSectionInfo?.(block.containerEl); } catch { info = null; }
+      let found = true;
       await this.app.vault.process(file, (data) => {
         const eol = data.includes("\r\n") ? "\r\n" : "\n";
-        const lines = data.split(eol);
-        const first = lines[info.lineStart] ?? "";
-        const current = lines.slice(info.lineStart + 1, info.lineEnd).join(eol).trim();
-        if (!/^\s*(```|~~~)/.test(first) || current !== String(block.source).trim()) { ok = false; return data; } // the note changed under us
-        lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...body.split("\n"));
+        const lines = data.split(/\r?\n/);
+        const blocks = []; // every chart block: { open, close, prefix }
+        for (let i = 0; i < lines.length; i++) {
+          const m = FENCE_RE.exec(lines[i]);
+          if (!m) continue;
+          const prefix = m[1] + m[2];
+          let j = i + 1;
+          for (; j < lines.length; j++) {
+            const c = FENCE_RE.exec(lines[j]);
+            if (c && c[3][0] === m[3][0] && c[3].length >= m[3].length && !c[4] && (c[1] + c[2]).trimEnd() === prefix.trimEnd()) break;
+          }
+          if (FENCE_LANGS.includes(m[4])) blocks.push({ open: i, close: j, prefix });
+          i = j;
+        }
+        const bodyOf = (b) => lines.slice(b.open + 1, b.close).map((l) => (l.startsWith(b.prefix) ? l.slice(b.prefix.length) : l.startsWith(b.prefix.trimEnd()) ? l.slice(b.prefix.trimEnd().length) : l)).join("\n").trim();
+        let hit = info ? blocks.find((b) => b.open === info.lineStart && bodyOf(b) === want) : null;
+        if (!hit) {
+          const same = blocks.filter((b) => bodyOf(b) === want);
+          if (same.length === 1) hit = same[0];
+          else if (same.length > 1) {
+            const n = Number(/#(\d+)$/.exec(block.viewKey())?.[1]);
+            hit = same.find((b) => blocks.indexOf(b) === n) ?? null;
+          }
+        }
+        if (!hit || hit.close >= lines.length) { found = false; return data; }
+        const out = body.split("\n").map((l) => (l === "" ? hit.prefix.trimEnd() : hit.prefix + l));
+        lines.splice(hit.open + 1, hit.close - hit.open - 1, ...out);
         return lines.join(eol);
       });
-      if (!ok) throw new Error("the note changed since this chart was drawn; close this and open Edit again");
-      new Notice("Gantt: chart saved to the note.");
+      if (!found) throw new Error(t("n.changed"));
       return true;
     } catch (e) {
       console.error(e);
       try { await navigator.clipboard.writeText(body); } catch { /* clipboard unavailable */ }
-      new Notice(`Gantt: couldn't save into the note (${e.message}). The new YAML is on your clipboard.`, 8000);
+      new Notice(t("n.saveFailed", { msg: e.message }), 8000);
       return false;
     }
   }
@@ -1102,86 +1933,67 @@ export default class EpqGanttPlugin extends Plugin {
   // The theme picker and custom-CSS box. `deliver(blob, name)` saves a downloaded file (the CSS template).
   buildThemePanel(pop, deliver) {
     const plugin = this;
-    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: "Theme" });
+    pop.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("th.title") });
     const list = pop.createDiv({ cls: "epq-theme-list" });
     const paint = () => {
       list.empty();
-      for (const t of themeList({ obsidian: !plugin.standalone })) {
-        const item = list.createEl("button", { cls: `epq-theme-item${plugin.state.theme === t.id ? " is-active" : ""}`, attr: { "aria-pressed": String(plugin.state.theme === t.id) } });
+      for (const th of themeList({ obsidian: true })) {
+        const item = list.createEl("button", { cls: `epq-theme-item${plugin.state.theme === th.id ? " is-active" : ""}`, attr: { "aria-pressed": String(plugin.state.theme === th.id) } });
         const sw = item.createSpan({ cls: "epq-theme-sw" });
-        for (const c of [t.vars["--og-bg"], t.vars["--og-accent"], t.vars["--tsg-chart-bar-color-1"], t.vars["--tsg-chart-bar-color-2"]]) sw.createEl("i").setAttr("style", `background:${c}`);
-        item.createSpan({ text: t.name });
-        item.addEventListener("click", async () => { await plugin.setTheme(t.id); paint(); });
+        for (const c of [th.vars["--og-bg"], th.vars["--og-accent"], th.vars["--tsg-chart-bar-color-1"], th.vars["--tsg-chart-bar-color-2"]]) sw.createEl("i").setAttr("style", `background:${c}`);
+        item.createSpan({ text: themeName(th) });
+        item.addEventListener("click", async () => { await plugin.setTheme(th.id); });
       }
     };
     paint();
 
-    pop.createDiv({ cls: "epq-pop-sub", text: "Custom CSS" });
+    pop.createDiv({ cls: "epq-pop-sub", text: t("th.custom") });
     const acts = pop.createDiv({ cls: "epq-pop-actions" });
     const file = h("input", { type: "file", accept: ".css,text/css", hidden: true });
     pop.append(file);
-    const area = h("textarea", { class: "epq-css-area", rows: 7, spellcheck: "false", placeholder: "/* Paste CSS here, or upload a .css file */", "aria-label": "Custom CSS" });
+    const area = h("textarea", { class: "epq-css-area", rows: 7, spellcheck: "false", placeholder: t("th.placeholder"), "aria-label": t("th.custom") });
     area.value = plugin.state.customCss ?? "";
     const status = h("div", { class: "epq-pop-note" });
-    const showStatus = () => { status.textContent = (plugin.state.customCss ?? "").trim() ? `Custom CSS is on (${plugin.state.customCss.split("\n").length} lines). It is applied after the theme.` : "No custom CSS. Download the template to see every variable you can change."; };
+    const showStatus = () => { status.textContent = (plugin.state.customCss ?? "").trim() ? t("th.on", { n: plugin.state.customCss.split("\n").length }) : t("th.off"); };
     showStatus();
-    acts.createEl("button", { text: "Upload .css\u2026" }).addEventListener("click", () => file.click());
-    acts.createEl("button", { text: "Template" }).addEventListener("click", () => deliver(new Blob([customCssTemplate()], { type: "text/css" }), "OpenGantt-theme.css"));
-    acts.createEl("button", { text: "Clear" }).addEventListener("click", async () => { area.value = ""; await plugin.setCustomCss(""); showStatus(); });
+    const setCss = async (css) => {
+      plugin.state.customCss = css;
+      await plugin.saveState();
+      installThemeStyles(document, css);
+      showStatus();
+    };
+    acts.createEl("button", { text: t("th.upload") }).addEventListener("click", () => file.click());
+    acts.createEl("button", { text: t("th.template") }).addEventListener("click", () => deliver(new Blob([customCssTemplate()], { type: "text/css" }), "OpenGantt-theme.css"));
+    acts.createEl("button", { text: t("th.clear") }).addEventListener("click", async () => { area.value = ""; await setCss(""); });
     file.addEventListener("change", async () => {
       const f = file.files?.[0];
       if (!f) return;
       area.value = await f.text();
-      await plugin.setCustomCss(area.value);
-      showStatus();
+      await setCss(area.value);
       file.value = "";
     });
     let timer = 0;
     area.addEventListener("input", () => {
       clearTimeout(timer);
-      timer = setTimeout(async () => { await plugin.setCustomCss(area.value); showStatus(); }, 300);
+      timer = setTimeout(() => setCss(area.value), 300);
     });
     pop.append(area, status);
   }
 
   openHelp(start = "help") {
-    const standalone = this.standalone;
     openDialog({
-      title: "OpenGantt", start, wide: true, themeId: this.state.theme,
+      title: t("help.title"), start, wide: true, themeId: this.state.theme,
       tabs: [
-        { id: "help", label: "Help", render: (el) => renderHelp(el, { standalone }) },
-        { id: "about", label: "About", render: (el) => renderAbout(el, { version: this.version, standalone }) },
-        { id: "credits", label: "Credits", render: (el) => renderCredits(el) },
+        { id: "help", label: t("help.help"), render: (el) => renderHelp(el, { standalone: false }) },
+        { id: "about", label: t("help.about"), render: (el) => renderAbout(el, { version: this.version, standalone: false }) },
+        { id: "credits", label: t("help.credits"), render: (el) => renderCredits(el) },
       ],
     });
   }
 
-  async setLegend(show) {
-    this.state.legend = show;
-    await this.saveData(this.state);
-  }
-
-  // A chart changed its table layout: remember it, and update the other open charts.
-  async persistView(source) {
-    if (source.pinnedLayout && source.pinnedTable) return;
-    if (!source.pinnedLayout) this.state.layout = mergeSaved(source.layout, this.state.layout);
-    if (!source.pinnedTable) this.state.table = source.showTable;
-    await this.saveData(this.state);
-    for (const b of this.blocks) if (b !== source) b.adoptSavedView();
-  }
-
   async setOutput(patch) {
     this.state.output = { ...this.state.output, ...patch };
-    await this.saveData(this.state);
-    for (const b of this.blocks) b.refreshPrintPages();
-  }
-
-  applyLegendEverywhere() {
-    document.querySelectorAll(".epq-gantt-legend").forEach((el) => {
-      el.classList.toggle("is-hidden", !this.state.legend);
-    });
-    document.querySelectorAll(".epq-gantt-toolbar .epq-gantt-tail button:first-child").forEach((b) => {
-      b.classList.toggle("is-active", !!this.state.legend);
-    });
+    await this.saveState();
+    for (const b of this.blocks) b.schedulePrintPages();
   }
 }

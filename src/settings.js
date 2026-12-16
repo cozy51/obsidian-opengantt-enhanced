@@ -1,0 +1,240 @@
+// OpenGantt Enhanced: plugin-wide settings (one set for the whole vault) and the settings tab.
+// What a single chart remembers (its scale, columns, scroll position...) lives in `views` instead, see main.js.
+import { PluginSettingTab, Setting, Notice } from "obsidian";
+import { t, getLocale } from "./i18n.js";
+import { themeList, themeName } from "./themes.js";
+
+// Toolbar buttons, in the order they appear. "scale" and "mode" are button groups; "more" is always shown.
+export const TOOLBAR_BUTTONS = ["add", "undo", "redo", "edit", "today", "fit", "scale", "mode", "expand", "table", "columns", "sort", "filter", "legend", "print", "export", "theme", "help", "reset", "fullscreen", "settings"];
+export const TOOLBAR_PRESETS = {
+  simple: ["add", "edit", "today", "scale", "mode", "fullscreen", "settings"],
+  standard: ["add", "undo", "redo", "edit", "today", "fit", "scale", "mode", "expand", "table", "columns", "sort", "filter", "legend", "print", "export", "theme", "help", "reset", "fullscreen", "settings"],
+};
+
+// Custom colours -> the CSS variables they set on every chart. Empty = follow the theme (by default Obsidian's).
+export const COLOR_VARS = {
+  bg: ["--og-bg", "--tsg-background-color"],
+  headerBg: ["--tsg-header-color"],
+  text: ["--og-fg", "--og-fg-2", "--tsg-foreground-color"],
+  plan: ["--tsg-chart-bar-color-1"],
+  actual: ["--tsg-chart-bar-color-2"],
+  progress: ["--oge-progress-color"],
+  today: ["--tsg-today-line-color"],
+  saturday: ["--oge-sat-bg"],
+  sunday: ["--oge-sun-bg"],
+  holiday: ["--oge-holiday-bg"],
+  company: ["--oge-company-bg"],
+  grid: ["--tsg-separator-color", "--og-line-2"],
+  selected: ["--oge-selected-bg"],
+  hover: ["--tsg-selection-color"],
+};
+
+export const DEFAULT_SETTINGS = {
+  language: "auto",
+  toolbarMode: "simple",
+  toolbarButtons: Object.fromEntries(TOOLBAR_BUTTONS.map((b) => [b, TOOLBAR_PRESETS.standard.includes(b)])),
+  legend: "auto", // auto = hidden in simple mode, shown otherwise
+  stickyToolbar: false,
+  theme: "obsidian",
+  colors: Object.fromEntries(Object.keys(COLOR_VARS).map((k) => [k, ""])),
+  rowHeight: 40,
+  fontSize: 13,
+  nameWidth: 0, // 0 = fit the names
+  barHeight: 26,
+  barRadius: 5,
+  shadeDays: true,
+  saturday: true,
+  sunday: true,
+  japaneseHolidays: true,
+  holidayNames: true,
+  companyHolidays: "",
+  customCss: "",
+};
+
+export const LIMITS = { rowHeight: [24, 80], fontSize: [10, 20], nameWidth: [0, 900], barHeight: [6, 70], barRadius: [0, 20] };
+export const clampSetting = (k, v) => {
+  const [lo, hi] = LIMITS[k];
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : DEFAULT_SETTINGS[k];
+};
+
+// The labels of the settings tab. Kept here (not in i18n.js) because only this tab uses them.
+const L = {
+  en: {
+    general: "General", language: "Language", languageDesc: "Language of the chart interface.", auto: "Automatic (follow Obsidian)", ja: "日本語", en: "English",
+    toolbar: "Toolbar", tbMode: "Toolbar mode", tbModeDesc: "Simple shows only the everyday buttons; everything else is in the ⋯ menu.",
+    simple: "Simple", standard: "Standard", custom: "Custom", tbButtons: "Buttons shown in custom mode",
+    legend: "Legend", legendDesc: "Show the legend under the toolbar. Each chart can still toggle it.", legendAuto: "Automatic (hidden in simple mode)", show: "Show", hide: "Hide",
+    sticky: "Keep the toolbar visible", stickyDesc: "The toolbar sticks to the top while you scroll the note.",
+    design: "Design", theme: "Design preset", themeDesc: "Obsidian standard follows your Obsidian theme (light, dark, Minimal...).",
+    colors: "Custom colours", colorsDesc: "Leave a colour empty to use the preset's colour.", reset: "Reset",
+    c_bg: "Background", c_headerBg: "Header background", c_text: "Text", c_plan: "Planned bar", c_actual: "Actual bar", c_progress: "Progress bar",
+    c_today: "Today line", c_saturday: "Saturday background", c_sunday: "Sunday background", c_holiday: "Public holiday background", c_company: "Company holiday background",
+    c_grid: "Grid lines", c_selected: "Selected row", c_hover: "Row under the mouse",
+    sizes: "Sizes", rowHeight: "Row height (px)", fontSize: "Font size (px)", nameWidth: "Task name column width (px)", nameWidthDesc: "0 = fit the longest name. Dragging the column edge in a chart overrides this for that chart.",
+    barHeight: "Bar height (px)", barRadius: "Bar corner radius (px)",
+    css: "Custom CSS", cssDesc: "Applied after the preset. CSS snippets in Obsidian work too; see README for the variables.",
+    calendar: "Calendar", shade: "Shade holidays", shadeDesc: "Colour Saturdays, Sundays, public and company holidays (day and week scales). Only the shading changes; dates are not affected.",
+    sat: "Saturday", sun: "Sunday", jp: "Japanese public holidays", names: "Show holiday names", company: "Company holidays",
+    companyDesc: "One per line: 2026-12-29, 2026-12-29..2027-01-03 Year-end, or 12-29..01-03 Year-end (every year).",
+    data: "Saved view settings", views: "Per-chart view settings", viewsDesc: "{n} charts remember their scale, columns, scroll position and more.",
+    clearViews: "Clear all", resetAll: "Reset all settings", resetAllDesc: "Back to the defaults. Charts and notes are not changed.", resetDone: "Settings were reset.", cleared: "Saved view settings were cleared.",
+    conflict: "The original OpenGantt plugin is also enabled. Both draw ```gantt blocks; disable one of them, or use ```gantt-enhanced blocks.",
+    b_add: "Add task", b_undo: "Undo", b_redo: "Redo", b_edit: "Edit", b_today: "Today", b_fit: "Fit all", b_scale: "Day / Week / Month / Year", b_mode: "Plan / Actual / Both",
+    b_expand: "Expand / collapse all", b_table: "Table", b_columns: "Columns", b_sort: "Sort", b_filter: "Filter tasks", b_legend: "Legend", b_print: "Print", b_export: "Export",
+    b_theme: "Theme", b_help: "Help", b_reset: "Reset", b_fullscreen: "Full screen", b_settings: "Settings",
+  },
+  ja: {
+    general: "全般", language: "言語", languageDesc: "チャートの表示言語。", auto: "自動（Obsidianの言語設定に追従）", ja: "日本語", en: "English",
+    toolbar: "ツールバー", tbMode: "ツールバーの表示モード", tbModeDesc: "シンプルは日常的に使うボタンだけを表示し、それ以外は「⋯」メニューから使います。",
+    simple: "シンプル", standard: "標準", custom: "カスタム", tbButtons: "カスタムモードで表示するボタン",
+    legend: "凡例", legendDesc: "ツールバーの下に凡例を表示します。チャートごとに切り替えることもできます。", legendAuto: "自動（シンプルモードでは非表示）", show: "表示", hide: "非表示",
+    sticky: "ツールバーを固定", stickyDesc: "ノートをスクロールしてもツールバーを上部に表示し続けます。",
+    design: "デザイン", theme: "デザインプリセット", themeDesc: "「Obsidian標準」はObsidianのテーマ（ライト・ダーク・Minimalなど）に追従します。",
+    colors: "カスタム配色", colorsDesc: "空欄の色はプリセットの色を使います。", reset: "リセット",
+    c_bg: "背景色", c_headerBg: "ヘッダー背景色", c_text: "文字色", c_plan: "予定バーの色", c_actual: "実績バーの色", c_progress: "進捗バーの色",
+    c_today: "今日を示す縦線の色", c_saturday: "土曜日の背景色", c_sunday: "日曜日の背景色", c_holiday: "祝日の背景色", c_company: "会社休日の背景色",
+    c_grid: "罫線の色", c_selected: "選択行の背景色", c_hover: "マウスホバー時の背景色",
+    sizes: "サイズ", rowHeight: "行の高さ（px）", fontSize: "文字サイズ（px）", nameWidth: "タスク名の列幅（px）", nameWidthDesc: "0 = 最長のタスク名に合わせる。チャート上で列の端をドラッグすると、そのチャートではそちらが優先されます。",
+    barHeight: "バーの高さ（px）", barRadius: "バーの角丸（px）",
+    css: "カスタムCSS", cssDesc: "プリセットの後に適用されます。ObsidianのCSSスニペットも使えます（変数はREADMEを参照）。",
+    calendar: "カレンダー", shade: "休日を色分け表示", shadeDesc: "土曜・日曜・祝日・会社休日を色分けします（日・週表示）。表示の色だけが変わり、日付計算には影響しません。",
+    sat: "土曜日", sun: "日曜日", jp: "日本の祝日", names: "祝日名を表示", company: "会社休日",
+    companyDesc: "1行に1件：2026-12-29、2026-12-29..2027-01-03 年末年始、または 12-29..01-03 年末年始（毎年）。",
+    data: "保存された表示設定", views: "チャートごとの表示設定", viewsDesc: "{n} 件のチャートが表示単位・表示列・スクロール位置などを記憶しています。",
+    clearViews: "すべて消去", resetAll: "すべての設定を初期化", resetAllDesc: "初期設定に戻します。チャートやノートは変更されません。", resetDone: "設定を初期化しました。", cleared: "保存された表示設定を消去しました。",
+    conflict: "オリジナルの OpenGantt プラグインも有効になっています。どちらも ```gantt ブロックを描画するため、どちらかを無効にするか、```gantt-enhanced ブロックを使ってください。",
+    b_add: "タスク追加", b_undo: "元に戻す", b_redo: "やり直し", b_edit: "編集", b_today: "今日", b_fit: "全体表示", b_scale: "日・週・月・年", b_mode: "予定・実績",
+    b_expand: "すべて展開・折りたたみ", b_table: "表", b_columns: "表示列", b_sort: "並べ替え", b_filter: "タスク検索", b_legend: "凡例", b_print: "印刷", b_export: "出力",
+    b_theme: "テーマ", b_help: "ヘルプ", b_reset: "リセット", b_fullscreen: "全画面", b_settings: "設定",
+  },
+};
+const s = (k, vars) => {
+  let v = (L[getLocale()] ?? L.en)[k] ?? L.en[k] ?? k;
+  if (vars) v = v.replace(/\{(\w+)\}/g, (m, x) => (vars[x] != null ? String(vars[x]) : m));
+  return v;
+};
+export const buttonLabel = (id) => s(`b_${id}`);
+
+export class GanttSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const p = this.plugin;
+    const st = p.state;
+    const el = this.containerEl;
+    el.empty();
+    el.addClass("oge-settings");
+    const save = async (patch, { rerender = true, redisplay = false } = {}) => {
+      Object.assign(st, patch);
+      await p.saveState();
+      if (rerender) p.refreshAll();
+      if (redisplay) this.display();
+    };
+
+    if (p.originalEnabled()) el.createDiv({ cls: "oge-settings-warn", text: s("conflict") });
+
+    // ---- general ----
+    new Setting(el).setName(s("general")).setHeading();
+    new Setting(el).setName(s("language")).setDesc(s("languageDesc")).addDropdown((d) => d
+      .addOptions({ auto: s("auto"), ja: s("ja"), en: s("en") })
+      .setValue(st.language)
+      .onChange(async (v) => { st.language = v; await p.saveState(); p.applyLocale(); this.display(); }));
+
+    // ---- toolbar ----
+    new Setting(el).setName(s("toolbar")).setHeading();
+    new Setting(el).setName(s("tbMode")).setDesc(s("tbModeDesc")).addDropdown((d) => d
+      .addOptions({ simple: s("simple"), standard: s("standard"), custom: s("custom") })
+      .setValue(st.toolbarMode)
+      .onChange((v) => save({ toolbarMode: v }, { redisplay: true })));
+    if (st.toolbarMode === "custom") {
+      const box = el.createDiv({ cls: "oge-settings-buttons" });
+      box.createDiv({ cls: "setting-item-name", text: s("tbButtons") });
+      const grid = box.createDiv({ cls: "oge-settings-grid" });
+      for (const id of TOOLBAR_BUTTONS) {
+        const lab = grid.createEl("label", { cls: "oge-settings-check" });
+        const cb = lab.createEl("input", { type: "checkbox" });
+        cb.checked = st.toolbarButtons[id] !== false;
+        lab.createSpan({ text: buttonLabel(id) });
+        cb.addEventListener("change", () => save({ toolbarButtons: { ...st.toolbarButtons, [id]: cb.checked } }));
+      }
+    }
+    new Setting(el).setName(s("legend")).setDesc(s("legendDesc")).addDropdown((d) => d
+      .addOptions({ auto: s("legendAuto"), show: s("show"), hide: s("hide") })
+      .setValue(st.legend)
+      .onChange((v) => save({ legend: v })));
+    new Setting(el).setName(s("sticky")).setDesc(s("stickyDesc")).addToggle((tg) => tg
+      .setValue(!!st.stickyToolbar)
+      .onChange((v) => save({ stickyToolbar: v })));
+
+    // ---- design ----
+    new Setting(el).setName(s("design")).setHeading();
+    new Setting(el).setName(s("theme")).setDesc(s("themeDesc")).addDropdown((d) => {
+      for (const th of themeList({ obsidian: true })) d.addOption(th.id, themeName(th));
+      d.setValue(st.theme).onChange(async (v) => { await p.setTheme(v); });
+    });
+    new Setting(el).setName(s("colors")).setDesc(s("colorsDesc")).addButton((b) => b
+      .setButtonText(s("reset"))
+      .onClick(() => save({ colors: { ...DEFAULT_SETTINGS.colors } }, { redisplay: true })));
+    for (const key of Object.keys(COLOR_VARS)) {
+      const set = new Setting(el).setName(s(`c_${key}`)).setClass("oge-color-setting");
+      const value = st.colors?.[key] ?? "";
+      set.addColorPicker((c) => c
+        .setValue(/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000")
+        .onChange((v) => save({ colors: { ...st.colors, [key]: v } }, { redisplay: false })));
+      set.addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip(s("reset"))
+        .onClick(() => save({ colors: { ...st.colors, [key]: "" } }, { redisplay: true })));
+      if (!value) set.settingEl.addClass("is-unset");
+    }
+    new Setting(el).setName(s("sizes")).setHeading();
+    const num = (key, desc) => new Setting(el).setName(s(key)).setDesc(desc ?? "").addText((tx) => {
+      tx.inputEl.type = "number";
+      tx.inputEl.min = String(LIMITS[key][0]);
+      tx.inputEl.max = String(LIMITS[key][1]);
+      tx.setValue(String(st[key]));
+      tx.inputEl.addEventListener("change", () => {
+        const v = clampSetting(key, tx.getValue());
+        tx.setValue(String(v));
+        save({ [key]: v });
+      });
+    }).addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip(s("reset")).onClick(() => save({ [key]: DEFAULT_SETTINGS[key] }, { redisplay: true })));
+    num("rowHeight");
+    num("fontSize");
+    num("nameWidth", s("nameWidthDesc"));
+    num("barHeight");
+    num("barRadius");
+    new Setting(el).setName(s("css")).setDesc(s("cssDesc")).setClass("oge-css-setting").addTextArea((ta) => {
+      ta.inputEl.rows = 6;
+      ta.inputEl.spellcheck = false;
+      ta.setPlaceholder(t("th.placeholder")).setValue(st.customCss ?? "");
+      let timer = 0;
+      ta.onChange((v) => { clearTimeout(timer); timer = window.setTimeout(() => p.setCustomCss(v), 400); });
+    });
+
+    // ---- calendar ----
+    new Setting(el).setName(s("calendar")).setHeading();
+    new Setting(el).setName(s("shade")).setDesc(s("shadeDesc")).addToggle((tg) => tg.setValue(!!st.shadeDays).onChange((v) => save({ shadeDays: v })));
+    new Setting(el).setName(s("sat")).addToggle((tg) => tg.setValue(!!st.saturday).onChange((v) => save({ saturday: v })));
+    new Setting(el).setName(s("sun")).addToggle((tg) => tg.setValue(!!st.sunday).onChange((v) => save({ sunday: v })));
+    new Setting(el).setName(s("jp")).addToggle((tg) => tg.setValue(!!st.japaneseHolidays).onChange((v) => save({ japaneseHolidays: v })));
+    new Setting(el).setName(s("names")).addToggle((tg) => tg.setValue(!!st.holidayNames).onChange((v) => save({ holidayNames: v })));
+    new Setting(el).setName(s("company")).setDesc(s("companyDesc")).setClass("oge-css-setting").addTextArea((ta) => {
+      ta.inputEl.rows = 5;
+      ta.setPlaceholder("2026-12-29..2027-01-03 年末年始\n2026-08-13..2026-08-16 夏季休暇").setValue(st.companyHolidays ?? "");
+      let timer = 0;
+      ta.onChange((v) => { clearTimeout(timer); timer = window.setTimeout(() => save({ companyHolidays: v }), 500); });
+    });
+
+    // ---- saved state ----
+    new Setting(el).setName(s("data")).setHeading();
+    new Setting(el).setName(s("views")).setDesc(s("viewsDesc", { n: Object.keys(p.views).length })).addButton((b) => b
+      .setButtonText(s("clearViews"))
+      .onClick(async () => { await p.clearViews(); new Notice(s("cleared")); this.display(); }));
+    new Setting(el).setName(s("resetAll")).setDesc(s("resetAllDesc")).addButton((b) => b
+      .setButtonText(s("resetAll")).setWarning()
+      .onClick(async () => { await p.resetSettings(); new Notice(s("resetDone")); this.display(); }));
+  }
+}
