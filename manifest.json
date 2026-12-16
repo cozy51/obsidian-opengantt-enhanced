@@ -1,9 +1,10 @@
 {
-  "id": "gantt",
-  "name": "OpenGantt",
-  "version": "1.3.0",
-  "minAppVersion": "0.12.2",
-  "description": "Create interactive Gantt charts from YAML in your notes.",
-  "author": "JebbyCodes",
+  "id": "opengantt-enhanced",
+  "name": "OpenGantt Enhanced",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Gantt charts from YAML in your notes, with GUI editing (drag bars, rename, reorder), Japanese UI and holidays, and Obsidian theme support. A fork of OpenGantt.",
+  "author": "cozy51",
+  "authorUrl": "https://github.com/cozy51",
   "isDesktopOnly": false
 }

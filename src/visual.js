@@ -15,12 +15,13 @@ import { canonicalDoc, dumpYaml, emptyRow, ops, rowAt, walkRows } from "./serial
 import { parseDuration, readBlockOptions } from "./model.js";
 import { buildColumns, humanize } from "./columns.js";
 import { parseSortSpec } from "./arrange.js";
+import { t as tr } from "./i18n.js";
 
 const DEFAULTS = readBlockOptions({});
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const COLOR_OK = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
-const SCALES = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
-const MODES = [["planned", "Planned"], ["actual", "Actual"], ["both", "Both"]];
+const SCALES = () => ["day", "week", "month", "year"].map((k) => [k, tr(`tb.${k}`)]);
+const MODES = () => [["planned", tr("ve.planned")], ["actual", tr("ve.actual")], ["both", tr("ve.both")]];
 
 const field = (label, control, hint) => h("label", { class: "epq-vis-field" }, h("span", { class: "epq-vis-label", text: label }), control, hint ? h("span", { class: "epq-vis-hint", text: hint }) : null);
 const btn = (text, title, onclick, cls = "") => h("button", { type: "button", class: `epq-vis-btn ${cls}`, title, "aria-label": title, text, onclick });
@@ -41,7 +42,7 @@ export function createVisualEditor({ parse, setText }) {
     if (text === last && canon) return;
     try {
       const doc = parse(text);
-      if (!doc || typeof doc !== "object") throw new Error("the chart is empty");
+      if (!doc || typeof doc !== "object") throw new Error(tr("ve.empty"));
       canon = canonicalDoc(doc);
       last = text;
       if (sel && !rowAt(canon.rows, sel)) sel = null;
@@ -51,9 +52,9 @@ export function createVisualEditor({ parse, setText }) {
       last = null;
       clear(el);
       el.append(h("div", { class: "epq-vis-error" },
-        h("b", { text: "The YAML can't be read yet." }),
+        h("b", { text: tr("ve.cantRead") }),
         h("p", { text: String(e.message ?? e).split("\n")[0] }),
-        h("p", { text: "Fix it in the YAML tab, then come back here. Nothing has been changed." })));
+        h("p", { text: tr("ve.fixIt") })));
     }
   }
 
@@ -94,25 +95,25 @@ export function createVisualEditor({ parse, setText }) {
         commit();
       })) : null);
 
-    return h("details", { class: "epq-vis-sec" }, h("summary", { text: "Chart settings" }),
+    return h("details", { class: "epq-vis-sec" }, h("summary", { text: tr("ve.settings") }),
       h("div", { class: "epq-vis-grid" },
-        field("Title", text(o.title, (v) => setOpt("title", v.trim(), ""), { placeholder: "Defaults to the note name" })),
-        field("Scale", select(SCALES, o.scale ?? DEFAULTS.scale, (v) => setOpt("scale", v, DEFAULTS.scale))),
-        field("Show", select(MODES, o.mode ?? DEFAULTS.mode, (v) => setOpt("mode", v, DEFAULTS.mode))),
-        field("Height (px)", number(o.height ?? DEFAULTS.height, (v) => setOpt("height", v, DEFAULTS.height), { min: 200, step: 20 })),
-        field("Padding (days)", number(o.padding ?? DEFAULTS.padding, (v) => setOpt("padding", v, DEFAULTS.padding), { min: 0 })),
-        field("Name colours", select([["tree", "By branch (family colours)"], ["status", "By status"], ["none", "None"]], o.nameColors ?? "tree", (v) => setOpt("nameColors", v, "tree"))),
-        field("Table", select([["", "Use my saved layout"], ["true", "Always show"], ["false", "Hide"]], o.table == null ? "" : String(o.table), (v) => setOpt("table", v === "" ? "" : v === "true", ""))),
-        field("Sort rows by", select([["", "Original order"], ["name", "Name"], ...colChoices], sortSpec?.key ?? "", (v) => setOpt("sort", v ? `${v}${sortSpec?.dir === "desc" ? " desc" : ""}` : "", ""))),
-        field("Sort order", select([["asc", "Ascending"], ["desc", "Descending"]], sortSpec?.dir ?? "asc", (v) => { if (sortSpec) setOpt("sort", `${sortSpec.key}${v === "desc" ? " desc" : ""}`, ""); }))),
+        field(tr("ve.title"), text(o.title, (v) => setOpt("title", v.trim(), ""), { placeholder: tr("ve.titlePh") })),
+        field(tr("ve.scale"), select(SCALES(), o.scale ?? DEFAULTS.scale, (v) => setOpt("scale", v, DEFAULTS.scale))),
+        field(tr("ve.show"), select(MODES(), o.mode ?? DEFAULTS.mode, (v) => setOpt("mode", v, DEFAULTS.mode))),
+        field(tr("ve.height"), number(o.height ?? DEFAULTS.height, (v) => setOpt("height", v, DEFAULTS.height), { min: 200, step: 20 })),
+        field(tr("ve.padding"), number(o.padding ?? DEFAULTS.padding, (v) => setOpt("padding", v, DEFAULTS.padding), { min: 0 })),
+        field(tr("ve.nameColors"), select([["tree", tr("ve.ncTree")], ["status", tr("ve.ncStatus")], ["none", tr("ve.ncNone")]], o.nameColors ?? "tree", (v) => setOpt("nameColors", v, "tree"))),
+        field(tr("ve.table"), select([["", tr("ve.tableSaved")], ["true", tr("ve.tableShow")], ["false", tr("ve.tableHide")]], o.table == null ? "" : String(o.table), (v) => setOpt("table", v === "" ? "" : v === "true", ""))),
+        field(tr("ve.sortBy"), select([["", tr("sp.original")], ["name", tr("col.name")], ...colChoices], sortSpec?.key ?? "", (v) => setOpt("sort", v ? `${v}${sortSpec?.dir === "desc" ? " desc" : ""}` : "", ""))),
+        field(tr("ve.sortOrder"), select([["asc", tr("sp.asc")], ["desc", tr("sp.desc")]], sortSpec?.dir ?? "asc", (v) => { if (sortSpec) setOpt("sort", `${sortSpec.key}${v === "desc" ? " desc" : ""}`, ""); }))),
       h("div", { class: "epq-vis-checks" },
-        check("Striped actual bars", o.hatch ?? DEFAULTS.hatch, (v) => setOpt("hatch", v, true)),
-        check("Progress bars", o.progress ?? DEFAULTS.progress, (v) => setOpt("progress", v, true)),
-        check("Shade weekends", o.weekends, (v) => setOpt("weekends", v, false)),
-        check("Tags on bars", o.tagLabels ?? true, (v) => setOpt("tagLabels", v, true)),
-        check("Start collapsed", o.collapsed, (v) => setOpt("collapsed", v, false))),
+        check(tr("ve.hatch"), o.hatch ?? DEFAULTS.hatch, (v) => setOpt("hatch", v, true)),
+        check(tr("ve.progressBars"), o.progress ?? DEFAULTS.progress, (v) => setOpt("progress", v, true)),
+        check(tr("ve.weekends"), o.weekends, (v) => setOpt("weekends", v, false)),
+        check(tr("ve.tagLabels"), o.tagLabels ?? true, (v) => setOpt("tagLabels", v, true)),
+        check(tr("ve.startCollapsed"), o.collapsed, (v) => setOpt("collapsed", v, false))),
       h("div", { class: "epq-vis-cols-head" },
-        check("Choose which columns this chart shows", pinned, (on) => {
+        check(tr("ve.chooseCols"), pinned, (on) => {
           if (on) o.columns = ["progress", "planStart", "planEnd", "actualStart", "actualEnd"]; else delete o.columns;
           commit({ structural: true });
         })),
@@ -122,12 +123,12 @@ export function createVisualEditor({ parse, setText }) {
   function markersSection() {
     const list = h("div", { class: "epq-vis-markers" }, canon.markers.map((m, i) =>
       h("div", { class: "epq-vis-marker" },
-        h("input", { type: "date", value: m.date, "aria-label": "Marker date", oninput: (e) => { m.date = e.target.value; commit(); } }),
-        text(m.label, (v) => { m.label = v; commit(); }, { placeholder: "Label (Deadline, Holiday...)", "aria-label": "Marker label" }),
-        btn("\u00d7", "Remove marker", () => { canon.markers.splice(i, 1); commit({ structural: true }); }, "is-danger"))));
-    return h("details", { class: "epq-vis-sec", open: canon.markers.length > 0 }, h("summary", { text: `Markers (${canon.markers.length})` }),
+        h("input", { type: "date", value: m.date, "aria-label": tr("ve.markerDate"), oninput: (e) => { m.date = e.target.value; commit(); } }),
+        text(m.label, (v) => { m.label = v; commit(); }, { placeholder: tr("ve.markerLabel"), "aria-label": tr("ve.markerLabelAria") }),
+        btn("\u00d7", tr("ve.removeMarker"), () => { canon.markers.splice(i, 1); commit({ structural: true }); }, "is-danger"))));
+    return h("details", { class: "epq-vis-sec", open: canon.markers.length > 0 }, h("summary", { text: tr("ve.markers", { n: canon.markers.length }) }),
       list,
-      btn("+ Add marker", "Add a dated line for a deadline or holiday", () => { canon.markers.push({ date: todayIso(), label: "" }); commit({ structural: true }); }, "is-add"));
+      btn(tr("ve.addMarker"), tr("ve.addMarkerTip"), () => { canon.markers.push({ date: todayIso(), label: "" }); commit({ structural: true }); }, "is-add"));
   }
 
   // ---- ranges ---------------------------------------------------------------------------------------------------------
@@ -139,24 +140,24 @@ export function createVisualEditor({ parse, setText }) {
       const end = r[1] ?? "";
       const mode = !end ? "none" : parseDuration(end) ? "dur" : "date";
       const open = isFact && i === ranges.length - 1;
-      const noneLabel = isFact ? (open ? "still open (to today)" : "single day") : "single day / milestone";
+      const noneLabel = isFact ? (open ? tr("ve.stillOpen") : tr("ve.singleDay")) : tr("ve.milestone");
       const valueInput = mode === "date"
-        ? h("input", { type: "date", value: end, "aria-label": "End date", oninput: (e) => { r[1] = e.target.value; if (!r[1]) r.length = 1; commit(); } })
+        ? h("input", { type: "date", value: end, "aria-label": tr("ve.endDate"), oninput: (e) => { r[1] = e.target.value; if (!r[1]) r.length = 1; commit(); } })
         : mode === "dur"
-          ? text(end, (v) => { r[1] = v.trim(); if (!r[1]) r.length = 1; commit(); }, { placeholder: "5d, 2w", size: 7, "aria-label": "Duration" })
+          ? text(end, (v) => { r[1] = v.trim(); if (!r[1]) r.length = 1; commit(); }, { placeholder: "5d, 2w", size: 7, "aria-label": tr("ve.duration") })
           : h("span", { class: "epq-vis-dim", text: "" });
       wrap.append(h("div", { class: "epq-vis-range" },
-        h("input", { type: "date", value: r[0] ?? "", "aria-label": "Start date", oninput: (e) => { r[0] = e.target.value; commit(); } }),
-        select([["date", "to date"], ["dur", "for length"], ["none", noneLabel]], mode, (m) => {
+        h("input", { type: "date", value: r[0] ?? "", "aria-label": tr("ve.startDate"), oninput: (e) => { r[0] = e.target.value; commit(); } }),
+        select([["date", tr("ve.toDate")], ["dur", tr("ve.forLength")], ["none", noneLabel]], mode, (m) => {
           if (m === "none") r.length = 1;
           else if (m === "date") r[1] = /^\d{4}-\d{2}-\d{2}$/.test(r[0]) ? r[0] : todayIso();
           else r[1] = "5d";
           commit({ structural: true });
         }),
         valueInput,
-        btn("\u00d7", "Remove this range", () => { ranges.splice(i, 1); commit({ structural: true }); }, "is-danger")));
+        btn("\u00d7", tr("ve.removeRange"), () => { ranges.splice(i, 1); commit({ structural: true }); }, "is-danger")));
     });
-    wrap.append(btn(`+ Add ${isFact ? "actual" : "planned"} range`, "Add another stretch of work", () => { ranges.push([todayIso()]); commit({ structural: true }); }, "is-add"));
+    wrap.append(btn(tr(isFact ? "ve.addActual" : "ve.addPlanned"), tr("ve.addRangeTip"), () => { ranges.push([todayIso()]); commit({ structural: true }); }, "is-add"));
     return wrap;
   }
 
@@ -173,8 +174,8 @@ export function createVisualEditor({ parse, setText }) {
       }
       if (changed) commit({ structural: true });
     };
-    row.tags.forEach((t, i) => wrap.append(h("span", { class: "epq-vis-chip" }, t, h("button", { type: "button", "aria-label": `Remove tag ${t}`, text: "\u00d7", onclick: () => { row.tags.splice(i, 1); commit({ structural: true }); } }))));
-    const input = h("input", { type: "text", list: listId, placeholder: row.tags.length ? "add tag" : "Add tags (Enter or comma)", class: "epq-vis-taginput",
+    row.tags.forEach((t, i) => wrap.append(h("span", { class: "epq-vis-chip" }, t, h("button", { type: "button", "aria-label": tr("ve.removeTag", { t }), text: "\u00d7", onclick: () => { row.tags.splice(i, 1); commit({ structural: true }); } }))));
+    const input = h("input", { type: "text", list: listId, placeholder: row.tags.length ? tr("ve.addTag") : tr("ve.addTags"), class: "epq-vis-taginput",
       onkeydown: (e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(input.value); } else if (e.key === "Backspace" && !input.value && row.tags.length) { row.tags.pop(); commit({ structural: true }); } },
       onchange: () => add(input.value) });
     wrap.append(input, h("datalist", { id: listId }, [...all].map((t) => h("option", { value: t }))));
@@ -185,9 +186,9 @@ export function createVisualEditor({ parse, setText }) {
   function taskForm(row, path) {
     const go = (fn) => { sel = fn(); commit({ structural: true }); };
 
-    const colorText = text(row.color, (v) => { row.color = v.trim(); colorText.classList.toggle("is-bad", !!row.color && !COLOR_OK.test(row.color)); commit(); }, { placeholder: "#d3869b or a name", "aria-label": "Colour" });
+    const colorText = text(row.color, (v) => { row.color = v.trim(); colorText.classList.toggle("is-bad", !!row.color && !COLOR_OK.test(row.color)); commit(); }, { placeholder: tr("ve.colorPh"), "aria-label": tr("ve.colorAria") });
     colorText.classList.toggle("is-bad", !!row.color && !COLOR_OK.test(row.color));
-    const picker = h("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : "#7fc4e8", "aria-label": "Pick a colour", oninput: (e) => { row.color = e.target.value; colorText.value = row.color; colorText.classList.remove("is-bad"); commit(); } });
+    const picker = h("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : "#7fc4e8", "aria-label": tr("ve.pickColor"), oninput: (e) => { row.color = e.target.value; colorText.value = row.color; colorText.classList.remove("is-bad"); commit(); } });
 
     const extras = h("div", { class: "epq-vis-extras" }, Object.entries(row.extra).map(([k, v]) =>
       h("div", { class: "epq-vis-extra" },
@@ -198,27 +199,27 @@ export function createVisualEditor({ parse, setText }) {
           row.extra = Object.fromEntries(entries);
           k = nk;
           commit();
-        }, { "aria-label": "Field name", class: "epq-vis-extra-k" }),
-        text(String(v), (nv) => { row.extra[k] = nv; commit(); }, { "aria-label": "Field value" }),
-        btn("\u00d7", "Remove field", () => { delete row.extra[k]; commit({ structural: true }); }, "is-danger"))));
+        }, { "aria-label": tr("ve.fieldName"), class: "epq-vis-extra-k" }),
+        text(String(v), (nv) => { row.extra[k] = nv; commit(); }, { "aria-label": tr("ve.fieldValue") }),
+        btn("\u00d7", tr("ve.removeField"), () => { delete row.extra[k]; commit({ structural: true }); }, "is-danger"))));
 
     return h("div", { class: "epq-vis-form" },
       h("div", { class: "epq-vis-actions" },
-        btn("\u2191", "Move up", () => go(() => ops.move(canon.rows, path, -1))), btn("\u2193", "Move down", () => go(() => ops.move(canon.rows, path, 1))),
-        btn("\u21e4", "Outdent (make it a sibling of its parent)", () => go(() => ops.outdent(canon.rows, path))), btn("\u21e5", "Indent (make it a subtask of the task above)", () => go(() => ops.indent(canon.rows, path))),
-        btn("+ Subtask", "Add a subtask", () => go(() => ops.add(canon.rows, path, { child: true }))), btn("+ Below", "Add a task below", () => go(() => ops.add(canon.rows, path))),
-        btn("Duplicate", "Duplicate this task and its subtasks", () => go(() => ops.duplicate(canon.rows, path))),
-        btn("Delete", "Delete this task and its subtasks", () => go(() => ops.remove(canon.rows, path)), "is-danger")),
-      field("Name", text(row.label, (v) => { row.label = v; commit(); const n = metaRefs.get(`${key(path)}:name`); if (n) n.textContent = v || "(untitled)"; }, { class: "epq-vis-name-input" })),
-      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: "Planned" }), rangesEditor(row, "plan")),
-      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: "Actual" }), rangesEditor(row, "fact")),
+        btn("\u2191", tr("ve.up"), () => go(() => ops.move(canon.rows, path, -1))), btn("\u2193", tr("ve.down"), () => go(() => ops.move(canon.rows, path, 1))),
+        btn("\u21e4", tr("ve.outdent"), () => go(() => ops.outdent(canon.rows, path))), btn("\u21e5", tr("ve.indent"), () => go(() => ops.indent(canon.rows, path))),
+        btn(tr("ve.subtask"), tr("ve.subtaskTip"), () => go(() => ops.add(canon.rows, path, { child: true, row: emptyRow(tr("ve.newTask")) }))), btn(tr("ve.below"), tr("ve.belowTip"), () => go(() => ops.add(canon.rows, path, { row: emptyRow(tr("ve.newTask")) }))),
+        btn(tr("ve.duplicate"), tr("ve.duplicateTip"), () => go(() => ops.duplicate(canon.rows, path))),
+        btn(tr("ve.delete"), tr("ve.deleteTip"), () => go(() => ops.remove(canon.rows, path)), "is-danger")),
+      field(tr("ve.name"), text(row.label, (v) => { row.label = v; commit(); const n = metaRefs.get(`${key(path)}:name`); if (n) n.textContent = v || tr("ve.untitled"); }, { class: "epq-vis-name-input" })),
+      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.planned") }), rangesEditor(row, "plan")),
+      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.actual") }), rangesEditor(row, "fact")),
       h("div", { class: "epq-vis-grid" },
-        field("Progress", text(row.progress, (v) => { row.progress = v.trim(); commit(); }, { placeholder: "auto, or 60%" }), "Leave empty to calculate"),
-        field("Bar colour", h("div", { class: "epq-vis-colorrow" }, picker, colorText, btn("Clear", "Use the default colour", () => { row.color = ""; commit({ structural: true }); })))),
-      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: "Tags" }), tagsEditor(row)),
-      field("Notes", h("textarea", { rows: 3, value: row.notes, "aria-label": "Notes", oninput: (e) => { row.notes = e.target.value; commit(); } })),
-      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: "Custom fields (each becomes a table column)" }), extras,
-        btn("+ Add field", "Add a custom field such as owner or cost", () => { let n = "field"; for (let i = 2; n in row.extra; i++) n = `field${i}`; row.extra[n] = ""; commit({ structural: true }); }, "is-add")));
+        field(tr("ve.progress"), text(row.progress, (v) => { row.progress = v.trim(); commit(); }, { placeholder: tr("ve.progressPh") }), tr("ve.progressHint")),
+        field(tr("ve.barColor"), h("div", { class: "epq-vis-colorrow" }, picker, colorText, btn(tr("ve.clear"), tr("ve.clearTip"), () => { row.color = ""; commit({ structural: true }); })))),
+      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.tags") }), tagsEditor(row)),
+      field(tr("ve.notes"), h("textarea", { rows: 3, value: row.notes, "aria-label": tr("ve.notes"), oninput: (e) => { row.notes = e.target.value; commit(); } })),
+      h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.customFields") }), extras,
+        btn(tr("ve.addField"), tr("ve.addFieldTip"), () => { let n = "field"; for (let i = 2; n in row.extra; i++) n = `field${i}`; row.extra[n] = ""; commit({ structural: true }); }, "is-add")));
   }
 
   // ---- the task list ---------------------------------------------------------------------------------------------------
@@ -235,7 +236,7 @@ export function createVisualEditor({ parse, setText }) {
     const list = h("div", { class: "epq-vis-tasks", role: "tree" });
     walkRows(canon.rows, (row, path) => {
       const isSel = same(path, sel);
-      const name = h("span", { class: "epq-vis-rowname", text: row.label || "(untitled)" });
+      const name = h("span", { class: "epq-vis-rowname", text: row.label || tr("ve.untitled") });
       const meta = h("span", { class: "epq-vis-rowmeta", text: summary(row) });
       metaRefs.set(`${key(path)}:name`, name);
       metaRefs.set(`${key(path)}:meta`, meta);
@@ -247,9 +248,9 @@ export function createVisualEditor({ parse, setText }) {
       if (isSel) list.append(h("div", { class: "epq-vis-formwrap", style: { marginLeft: `${(path.length - 1) * 16}px` } }, taskForm(row, path)));
     });
     return h("section", { class: "epq-vis-tasksec" },
-      h("div", { class: "epq-vis-taskhead" }, h("span", { class: "epq-vis-title", text: "Tasks" }),
-        btn("+ Add task", "Add a task at the end", () => { sel = ops.add(canon.rows, null); commit({ structural: true }); }, "is-add")),
-      canon.rows.length ? list : h("p", { class: "epq-vis-dim", text: "No tasks yet. Add one to start." }));
+      h("div", { class: "epq-vis-taskhead" }, h("span", { class: "epq-vis-title", text: tr("ve.tasks") }),
+        btn(tr("ve.addTask"), tr("ve.addTaskTip"), () => { sel = ops.add(canon.rows, null, { row: emptyRow(tr("ve.newTask")) }); commit({ structural: true }); }, "is-add")),
+      canon.rows.length ? list : h("p", { class: "epq-vis-dim", text: tr("ve.noTasks") }));
   }
 
   function render() {

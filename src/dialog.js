@@ -1,6 +1,7 @@
 // A modal dialog with optional tabs, built from plain DOM so it behaves identically in Obsidian and in the standalone
 // app. Esc or a click outside closes it; focus is returned to wherever it was.
 import { h, clear } from "./dom.js";
+import { t as tr } from "./i18n.js";
 
 // tabs: [{ id, label, render(container) }]. Returns { close, el, show(tabId) }.
 export function openDialog({ title, tabs = [], start, wide = false, themeId = null, onClose, footer = null, body = null }) {
@@ -8,7 +9,7 @@ export function openDialog({ title, tabs = [], start, wide = false, themeId = nu
   const overlay = h("div", { class: "epq-overlay", role: "presentation", dataset: themeId ? { ogTheme: themeId } : {} });
   const panel = h("div", { class: `epq-dialog${wide ? " is-wide" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": title });
   const head = h("div", { class: "epq-dialog-head" }, h("span", { class: "epq-dialog-title", text: title }));
-  const closeBtn = h("button", { class: "epq-dialog-x", "aria-label": "Close", title: "Close (Esc)", text: "\u00d7" });
+  const closeBtn = h("button", { class: "epq-dialog-x", "aria-label": tr("dlg.close"), title: tr("dlg.closeTip"), text: "\u00d7" });
   head.append(closeBtn);
   const nav = tabs.length > 1 ? h("div", { class: "epq-dialog-tabs", role: "tablist" }) : null;
   const content = h("div", { class: "epq-dialog-body" });

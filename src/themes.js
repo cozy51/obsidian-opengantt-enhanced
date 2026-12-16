@@ -6,6 +6,8 @@
 // rules, so a theme is switched by setting data-og-theme on a chart block (or on <html> in the standalone app).
 // Custom CSS is applied after the themes and can change any of the same variables, or style the chart outright.
 
+import { getLocale } from "./i18n.js";
+
 const P = (o) => ({ ...o });
 
 // bg, surface (buttons), surface2 (hover/header), line (borders), line2 (grid), fg, fg2, fg3, muted, accent, onAccent,
@@ -28,6 +30,19 @@ const chart = (idle, overdue, done, late, today, bar1, bar2) => ({
 });
 
 export const THEMES = [
+  // Enhanced presets. "Match Obsidian" (below) is the default.
+  { id: "oge-light", name: "Light", ja: "ライト", ...pal("light",
+    ["#ffffff", "#f3f4f6", "#e5e7eb", "#d1d5db", "#e5e7eb", "#1f2937", "#374151", "#4b5563", "#9ca3af", "#2563eb", "#ffffff", "#2563eb", "#ffffff", "#ffffff", "#dc2626", "#fef2f2", "#047857", "rgba(0,0,0,.15)"],
+    chart("#6b7280", "#dc2626", "#16a34a", "#ea580c", "#ef4444", "#3b82f6", "#059669")) },
+  { id: "oge-dark", name: "Dark", ja: "ダーク", ...pal("dark",
+    ["#1e1e1e", "#2a2a2a", "#333333", "#444444", "#3a3a3a", "#e5e5e5", "#d4d4d4", "#a3a3a3", "#737373", "#7c9cff", "#111111", "#7c9cff", "#252525", "#2a2a2a", "#f87171", "#3b1d1d", "#86efac", "rgba(0,0,0,.5)"],
+    chart("#a3a3a3", "#f87171", "#4ade80", "#fb923c", "#f87171", "#60a5fa", "#4ade80")) },
+  { id: "oge-ivory", name: "Ivory (warm)", ja: "アイボリー", ...pal("light",
+    ["#fffdf6", "#f7f1e3", "#efe6d2", "#dccfb4", "#e8dfcb", "#3b3227", "#4a3f32", "#6b5d4b", "#a39276", "#975a16", "#ffffff", "#975a16", "#fffdf6", "#fffaf0", "#b4442f", "#fbe9e4", "#6b8e23", "rgba(80,60,30,.18)"],
+    chart("#7a6a55", "#c0472f", "#5f8f3a", "#d0782a", "#d9534f", "#b7791f", "#5f8f3a")) },
+  { id: "oge-blue", name: "Blue", ja: "ブルー", ...pal("light",
+    ["#f5f9ff", "#e8f0fc", "#d9e6f8", "#b9cde9", "#d4e1f3", "#102a43", "#243b53", "#486581", "#829ab1", "#1f6fd1", "#ffffff", "#1f6fd1", "#ffffff", "#f5f9ff", "#c53030", "#fde8e8", "#2f855a", "rgba(16,42,67,.18)"],
+    chart("#486581", "#d64545", "#2f9e6e", "#dd6b20", "#e53e3e", "#2f73c9", "#2f855a")) },
   { id: "gruvbox-dark", name: "Gruvbox dark", ...pal("dark",
     ["#1d2021", "#3c3836", "#504945", "#665c54", "#7c6f64", "#fbf1c7", "#ebdbb2", "#d5c4a1", "#928374", "#fabd2f", "#1d2021", "#83a598", "#282828", "#32302f", "#fb4934", "#3c1f1e", "#b8bb26", "rgba(0,0,0,.5)"],
     chart("#d5c4a1", "#ff6b5a", "#b8e04a", "#ffa040", "#ff5544", "#7fc4e8", "#b8e04a")) },
@@ -53,8 +68,9 @@ export const THEMES = [
     ["#000000", "#1a1a1a", "#333333", "#ffffff", "#8a8a8a", "#ffffff", "#ffffff", "#ffffff", "#c8c8c8", "#ffd400", "#000000", "#00e5ff", "#000000", "#000000", "#ff6b6b", "#2b0000", "#7dff7d", "rgba(0,0,0,.8)"],
     chart("#ffffff", "#ff6b6b", "#7dff7d", "#ffb347", "#ff3b3b", "#4dc3ff", "#7dff7d")) },
   // Follows whatever theme Obsidian is using. Only meaningful inside Obsidian, so the standalone app hides it.
-  { id: "obsidian", name: "Match Obsidian", obsidianOnly: true, scheme: "dark", vars: {
-    "--og-bg": "var(--background-primary)", "--og-surface": "var(--background-secondary)", "--og-surface-2": "var(--background-modifier-hover)",
+  { id: "obsidian", name: "Match Obsidian", ja: "Obsidian標準", obsidianOnly: true, scheme: "dark", vars: {
+    "--og-bg": "var(--background-primary)",
+    "--og-surface": "var(--interactive-normal, var(--background-secondary))", "--og-surface-2": "var(--interactive-hover, var(--background-modifier-hover))",
     "--og-line": "var(--background-modifier-border)", "--og-line-2": "var(--background-modifier-border-hover)",
     "--og-fg": "var(--text-normal)", "--og-fg-2": "var(--text-normal)", "--og-fg-3": "var(--text-muted)", "--og-muted": "var(--text-faint)",
     "--og-accent": "var(--interactive-accent)", "--og-on-accent": "var(--text-on-accent)", "--og-focus": "var(--interactive-accent)",
@@ -64,12 +80,18 @@ export const THEMES = [
     "--tsg-completed-fg-color": "var(--color-green, #3fb950)", "--tsg-completed-late-fg-color": "var(--color-orange, #f0883e)",
     "--tsg-today-line-color": "var(--color-red, #e5484d)", "--tsg-chart-bar-color-1": "var(--color-blue, #4c8dff)",
     "--tsg-chart-bar-color-2": "var(--color-green, #3fb950)",
+    "--tsg-header-color": "var(--background-secondary)", "--tsg-selection-color": "var(--background-modifier-hover)",
   } },
 ];
 
-export const DEFAULT_THEME = "gruvbox-dark";
+export const DEFAULT_THEME = "obsidian";
 export const getTheme = (id) => THEMES.find((t) => t.id === id) ?? THEMES[0];
-export const themeList = ({ obsidian = false } = {}) => THEMES.filter((t) => obsidian || !t.obsidianOnly);
+// Obsidian's own look first, then the Enhanced presets, then the original OpenGantt themes.
+export const themeList = ({ obsidian = false } = {}) => {
+  const list = THEMES.filter((t) => obsidian || !t.obsidianOnly);
+  return [...list.filter((t) => t.id === "obsidian"), ...list.filter((t) => t.id !== "obsidian")];
+};
+export const themeName = (t) => (getLocale() === "ja" && t.ja ? t.ja : t.name);
 
 // One stylesheet holding every theme.
 export function themeCss() {
@@ -92,11 +114,12 @@ export function schemeOf(el, themeId) {
 
 // A starting point for your own theme: every variable, with its current Gruvbox dark value.
 export function customCssTemplate() {
-  const t = getTheme(DEFAULT_THEME);
+  const t = getTheme("gruvbox-dark");
   const lines = Object.entries(t.vars).map(([k, v]) => `  ${k}: ${v};`).join("\n");
   return `/* OpenGantt custom CSS.
    Change any variable below, delete the ones you don't want to touch, then upload this file (or paste it into the
    settings). Set --og-scheme to "light" for a light background: it tunes the automatic task-name colours.
+   OpenGantt Enhanced adds --oge-* variables (holiday shading, selected row, progress bar); see README.
    You can also style the chart directly, e.g.  .epq-gantt-block .epq-bar-plan { rx: 2px; }  */
 .epq-gantt-block,
 .epq-overlay,
@@ -117,6 +140,6 @@ export function installThemeStyles(doc, customCss = "") {
     }
     if (el.textContent !== text) el.textContent = text;
   };
-  put("og-themes", themeCss());
-  put("og-custom-css", String(customCss ?? ""));
+  put("oge-themes", themeCss());
+  put("oge-custom-css", String(customCss ?? ""));
 }

@@ -1,13 +1,15 @@
 // Draws the whole Gantt chart (table + timeline) with plain DOM/SVG. No third-party chart library.
-import { makeAxis, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, barColors, tagLabels, tagColor, TAG_ICON_D } from "./timeline.js";
+import { makeAxis, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
+import { planSegsOf, factSegsOf } from "./model.js";
+import { t as tr, fmtDate, weekdayName } from "./i18n.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ROW_H = 40;
 export const HEAD_H = 56;
 export const NAME_W = 280; // the old fixed width; columns now size themselves (see columnWidths)
 export const BAR_TOP = 7;
-const STATUS_TITLE = { idle: "Not started", progress: "In progress", overdue: "Overdue", done: "Completed", late: "Completed late" };
+const statusTitle = (s) => tr(`st.${s}`);
 
 const svg = (name, attrs = {}, parent) => {
   const el = document.createElementNS(SVG_NS, name);
@@ -86,7 +88,7 @@ function enableHeaderDrag(inner, cells, ctx, extentH) {
 // replaces the grip under the pointer.
 function addResizeGrip(cell, id, width, limits, ctx) {
   const g = html("div", "epq-resize", cell);
-  g.title = "Drag to resize, double-click to fit";
+  g.title = tr("tip.resizeCol");
   g.addEventListener("click", (e) => e.stopPropagation());
   g.addEventListener("dblclick", (e) => { e.stopPropagation(); ctx.onResetWidth?.(id); });
   g.addEventListener("pointerdown", (e) => {
@@ -122,40 +124,218 @@ function addResizeGrip(cell, id, width, limits, ctx) {
   });
 }
 
+
+// ---- Enhanced: editing on the chart ------------------------------------------------------------------------------------
+
+const EDGE = 6; // px at either end of a bar that resize instead of move
+
+// "12/17（木） – 12/21（月）（5日間）" for the label shown while dragging.
+function dragText(start, end, open) {
+  if (open) return `${fmtDate(start, "mdw")} – ${tr("tip.todayWord")}`;
+  const days = Math.round((end - start) / DAY) + 1;
+  const len = tr(days === 1 ? "dr.day" : "dr.days", { n: days });
+  if (+start === +end) return `${fmtDate(start, "mdw")}  ${len}`;
+  return `${fmtDate(start, "mdw")} – ${fmtDate(end, "mdw")}  ${len}`;
+}
+
+// Drag a bar to move it, or one of its ends to change the start or end date. Snaps to whole days at every scale.
+// Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, startDays, endDays) runs once on release.
+function enableBarDrag(rect, bar, task, axis, host, ctx) {
+  const seg = (bar.fact ? factSegsOf(task) : planSegsOf(task))[bar.seg];
+  const derived = bar.fact ? task.factDerived : task.planDerived;
+  if (!seg || derived || !ctx.onBarDrag) return;
+  rect.classList.add("is-draggable");
+  const canEnd = !bar.open;
+  const zone = (e) => {
+    const r = rect.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (r.width >= 3 * EDGE) {
+      if (x <= EDGE) return "start";
+      if (canEnd && x >= r.width - EDGE) return "end";
+    }
+    return "move";
+  };
+  rect.addEventListener("pointermove", (e) => {
+    if (rect.dataset.dragging) return;
+    const z = zone(e);
+    rect.style.cursor = z === "move" ? "grab" : "ew-resize";
+  });
+  rect.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.pointerType === "touch") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const mode = zone(e);
+    const doc = rect.ownerDocument;
+    const x0 = e.clientX;
+    const bx = bar.x;
+    const bw = bar.w;
+    const spanDays = Math.round((seg.end - seg.start) / DAY); // end - start, in days
+    let dS = 0;
+    let dE = 0;
+    let moved = false;
+    const label = html("div", "epq-drag-label", host);
+    label.style.display = "none";
+    const place = (ev) => {
+      const hb = host.getBoundingClientRect();
+      label.style.left = `${Math.max(4, Math.min(hb.width - label.offsetWidth - 4, ev.clientX - hb.left + 12))}px`;
+      label.style.top = `${Math.max(4, ev.clientY - hb.top - 34)}px`;
+    };
+    const move = (ev) => {
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 3) return;
+      if (!moved) {
+        moved = true;
+        rect.dataset.dragging = "1";
+        rect.classList.add("is-dragging");
+        label.style.display = "";
+        doc.body.classList.add(mode === "move" ? "epq-dragging-move" : "epq-dragging-resize");
+      }
+      const days = Math.round(dx / axis.ppd);
+      if (mode === "move") { dS = days; dE = days; }
+      else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
+      else { dS = 0; dE = Math.max(days, -spanDays); }
+      const x = bx + dS * axis.ppd;
+      const w = Math.max(5, bw + (dE - dS) * axis.ppd);
+      rect.setAttribute("x", x);
+      rect.setAttribute("width", w);
+      const s = new Date(+seg.start + dS * DAY);
+      const en = new Date(+seg.end + dE * DAY);
+      label.textContent = dragText(s, en, bar.open);
+      place(ev);
+    };
+    const up = (ev) => {
+      doc.removeEventListener("pointermove", move);
+      doc.removeEventListener("pointerup", up);
+      doc.removeEventListener("pointercancel", cancel);
+      doc.body.classList.remove("epq-dragging-move", "epq-dragging-resize");
+      label.remove();
+      delete rect.dataset.dragging;
+      rect.classList.remove("is-dragging");
+      if (moved && ev && (dS || dE)) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, dS, dE);
+      else if (moved) { rect.setAttribute("x", bx); rect.setAttribute("width", bw); }
+    };
+    const cancel = () => { dS = 0; dE = 0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
+    doc.addEventListener("pointermove", move);
+    doc.addEventListener("pointerup", up);
+    doc.addEventListener("pointercancel", cancel);
+  });
+}
+
+// Double-click a name to rename it in place. Enter keeps, Escape cancels, clicking away keeps.
+function startRename(nameEl, task, ctx) {
+  if (nameEl.querySelector("input")) return;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "epq-rename";
+  input.value = task.name;
+  const old = nameEl.textContent;
+  nameEl.textContent = "";
+  nameEl.appendChild(input);
+  nameEl.closest(".epq-nc")?.classList.add("is-renaming");
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    const value = input.value.trim();
+    nameEl.closest(".epq-nc")?.classList.remove("is-renaming");
+    nameEl.textContent = keep && value ? value : old;
+    if (keep && value && value !== task.name) ctx.onRename(task.id, value);
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+  for (const ev of ["pointerdown", "click", "dblclick", "contextmenu"]) input.addEventListener(ev, (e) => e.stopPropagation());
+}
+
+// Drag the grip at the left of a row up or down; ctx.onRowDrop(taskId, gap) gets the gap between visible rows (0 = above
+// the first row) it was dropped in.
+function enableRowDrag(grip, task, index, body, scroller, rows, rowH, ctx) {
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const doc = grip.ownerDocument;
+    const line = html("div", "epq-row-drop", body);
+    line.style.display = "none";
+    const rowEl = grip.closest(".epq-row");
+    rowEl?.classList.add("is-dragging");
+    let gap = null;
+    const move = (ev) => {
+      const sb = scroller.getBoundingClientRect();
+      if (ev.clientY < sb.top + 30) scroller.scrollTop -= 12;
+      else if (ev.clientY > sb.bottom - 30) scroller.scrollTop += 12;
+      const y = ev.clientY - body.getBoundingClientRect().top;
+      gap = Math.max(0, Math.min(rows, Math.round(y / rowH)));
+      const useless = gap === index || gap === index + 1;
+      line.style.display = useless ? "none" : "";
+      line.style.top = `${gap * rowH - 1}px`;
+    };
+    const up = () => {
+      doc.removeEventListener("pointermove", move);
+      doc.removeEventListener("pointerup", up);
+      doc.removeEventListener("pointercancel", cancel);
+      doc.body.classList.remove("epq-dragging-row");
+      line.remove();
+      rowEl?.classList.remove("is-dragging");
+      if (gap != null && gap !== index && gap !== index + 1) ctx.onRowDrop(task.id, gap);
+    };
+    const cancel = () => { gap = null; up(); };
+    doc.body.classList.add("epq-dragging-row");
+    doc.addEventListener("pointermove", move);
+    doc.addEventListener("pointerup", up);
+    doc.addEventListener("pointercancel", cancel);
+  });
+}
+
 // ctx: { tasks (visible rows, in order), collapsed:Set, scale, mode, opts, today, patternId,
 //        columns (visible column definitions, in order), showTable:boolean,
 //        onToggle(id), onReorder(id, slot), onHeaderMenu(event, column), scrollToToday:boolean,
 //        measure(text, px, bold), widths { name?, [columnId]? } (manual), onResize(id, px, final), onResetWidth(id),
-//        onHeaderClick(id), sort { id, dir }, nameColors Map(taskId -> css colour), scheme "dark"|"light" }
+//        onHeaderClick(id), sort { id, dir }, nameColors Map(taskId -> css colour), scheme "dark"|"light",
+//        Enhanced: rowH, barH, barRadius, fontSize, ppd (fit-all override), holidays Map(iso -> {name, kind}),
+//        shadeDays { saturday, sunday } | null, holidayNames, selectedId, scroll { left, top } (restore),
+//        onScroll(left, top), onSelect(id), onBarDrag, onBarOpen(id), onContextMenu(e, id), onRename(id, name),
+//        onRowDrop(id, gap) (null = rows can't be dragged right now), rowDragHint }
 export function drawChart(host, ctx) {
   const { tasks, collapsed, scale, mode, opts, today, patternId } = ctx;
   const env = { today };
-  const measure = ctx.measure ?? ((t, px, bold) => String(t).length * px * (bold ? 0.6 : 0.55));
+  const ROW = ctx.rowH ?? ROW_H;
+  const barH = Math.max(6, Math.min(ROW - 4, ctx.barH ?? ROW - BAR_TOP * 2));
+  const barTop = (ROW - barH) / 2;
+  const px = ctx.fontSize ?? 13;
+  const measure = ctx.measure ?? ((t, size, bold) => String(t).length * size * (bold ? 0.6 : 0.55));
   const shown = ctx.showTable === false ? [] : ctx.columns ?? [];
   // Widths: automatic (fit the text) unless the user dragged a column to a size.
-  const W = columnWidths({ tasks, columns: shown, measure, env, manual: ctx.widths ?? {} });
+  const W = columnWidths({ tasks, columns: shown, measure, env, px, manual: ctx.widths ?? {} });
   const nameW = W.name;
   const cols = shown.map((c) => ({ ...c, width: W.cols.get(c.id) }));
   const detailW = cols.reduce((a, c) => a + c.width, 0);
 
   const old = host.querySelector(".epq-chart");
-  const keep = old && !ctx.scrollToToday ? { left: old.scrollLeft, top: old.scrollTop } : null;
+  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday ? { left: old.scrollLeft, top: old.scrollTop } : null;
   const keepTop = old ? old.scrollTop : 0;
   host.textContent = "";
 
-  const axis = makeAxis(tasks, today, scale, opts.padding, undefined, markerDates(opts));
+  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts));
   const totalW = nameW + detailW + axis.width;
-  const bodyH = Math.max(1, tasks.length) * ROW_H;
+  const bodyH = Math.max(1, tasks.length) * ROW;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
 
   const scroller = html("div", "epq-chart", host);
+  scroller.style.fontSize = `${px}px`;
   const inner = html("div", "epq-inner", scroller);
   inner.style.width = `${totalW}px`;
 
   // ---- header ----
-  const arrow = (id) => (ctx.sort?.id === id ? (ctx.sort.dir === "desc" ? " \u25BC" : " \u25B2") : "");
+  const arrow = (id) => (ctx.sort?.id === id ? (ctx.sort.dir === "desc" ? " ▼" : " ▲") : "");
   const head = html("div", "epq-head", inner);
   head.style.height = `${HEAD_H}px`;
-  const nh = html("div", "epq-nh epq-hcell", head, `Name${arrow("name")}`);
+  const nh = html("div", "epq-nh epq-hcell", head, `${tr("col.name")}${arrow("name")}`);
   nh.style.width = `${nameW}px`;
   nh.classList.toggle("is-sorted", ctx.sort?.id === "name");
   if (ctx.onHeaderClick) {
@@ -187,9 +367,32 @@ export function drawChart(host, ctx) {
   const ch = html("div", "epq-ch", head);
   ch.style.width = `${axis.width}px`;
   const hs = svg("svg", { width: axis.width, height: HEAD_H, class: "epq-hsvg" }, ch);
+  const tier = HEAD_H / 2;
+
+  // Saturday, Sunday and holiday columns (Enhanced), or the original weekend shading.
+  const days = ctx.shadeDays ? daySpans(axis, { ...ctx.shadeDays, holidays: ctx.holidays }) : [];
+  const dayKind = new Map(days.map((d) => [+d.date, d]));
+  for (const d of days) {
+    const r = svg("rect", { x: d.x, y: tier, width: d.w, height: tier, class: `epq-hday epq-day-${d.kind}` }, hs);
+    if (d.name) svg("title", {}, r).textContent = `${fmtDate(d.date, "mdw")} ${d.name}`;
+  }
+
   const hdr = headerShapes(axis, HEAD_H);
   for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: "epq-hline" }, hs);
   for (const t of hdr.texts) {
+    // Day scale: the date over its weekday ("17" / "木"), Saturday blue, Sunday and holidays red.
+    if (scale === "day" && !t.top && axis.ppd >= 18) {
+      const cell = axis.bottom.find((b) => Math.abs((b.from + b.to) / 2 - t.x) < 0.5);
+      if (cell) {
+        const kind = dayKind.get(+cell.date)?.kind ?? (cell.date.getUTCDay() === 0 ? "sunday" : cell.date.getUTCDay() === 6 ? "saturday" : "");
+        const g = svg("g", { class: `epq-hdaytext${kind ? ` is-${kind}` : ""}` }, hs);
+        svg("text", { x: t.x, y: tier + tier * 0.34, "text-anchor": "middle", class: "epq-htext" }, g).textContent = t.text;
+        svg("text", { x: t.x, y: tier + tier * 0.76, "text-anchor": "middle", class: "epq-htext epq-hwd" }, g).textContent = weekdayName(cell.date);
+        const hol = dayKind.get(+cell.date);
+        svg("title", {}, g).textContent = `${fmtDate(cell.date, "ymdw")}${hol?.name ? ` ${hol.name}` : ""}`;
+        continue;
+      }
+    }
     const attrs = { x: t.x, y: t.y, class: t.top ? "epq-htext epq-htop" : "epq-htext" };
     if (t.anchor === "middle") attrs["text-anchor"] = "middle";
     svg("text", attrs, hs).textContent = t.text;
@@ -201,11 +404,17 @@ export function drawChart(host, ctx) {
   // ---- body: table rows (HTML) ----
   const body = html("div", "epq-body", inner);
   body.style.height = `${bodyH}px`;
+  const select = (id) => {
+    for (const el of body.querySelectorAll(".epq-row.is-selected")) el.classList.remove("is-selected");
+    if (id) body.querySelector(`.epq-row[data-task="${CSS.escape(id)}"]`)?.classList.add("is-selected");
+    ctx.onSelect?.(id);
+  };
   tasks.forEach((t, i) => {
     const row = html("div", "epq-row", body);
-    row.style.height = `${ROW_H}px`;
-    row.style.top = `${i * ROW_H}px`;
+    row.style.height = `${ROW}px`;
+    row.style.top = `${i * ROW}px`;
     row.dataset.task = t.id;
+    if (ctx.selectedId === t.id) row.classList.add("is-selected");
     // Name colouring: "tree" gives every branch its own family colour and shows status as a dot; "status" colours the
     // text by status; "none" leaves it plain.
     const status = taskStatus(t, today);
@@ -214,16 +423,33 @@ export function drawChart(host, ctx) {
     nc.style.width = `${nameW}px`;
     nc.dataset.task = t.id;
     nc.style.paddingLeft = `${10 + (t.depth ?? 0) * 18}px`;
-    html("span", "epq-chev", nc, t.hasChildren ? (collapsed.has(t.id) ? "\u25B8" : "\u25BE") : "");
-    if (mode_ === "tree") html("span", `epq-sdot epq-st-${status}`, nc).title = STATUS_TITLE[status];
+    if (ctx.onRowDrop !== undefined) {
+      const grip = html("span", `epq-rowgrip${ctx.onRowDrop ? "" : " is-off"}`, nc, "⠿");
+      grip.title = ctx.onRowDrop ? tr("tip.dragRow") : ctx.rowDragHint ?? "";
+      if (ctx.onRowDrop) enableRowDrag(grip, t, i, body, scroller, tasks.length, ROW, ctx);
+    }
+    const chev = html("span", "epq-chev", nc, t.hasChildren ? (collapsed.has(t.id) ? "▸" : "▾") : "");
+    if (mode_ === "tree") html("span", `epq-sdot epq-st-${status}`, nc).title = statusTitle(status);
     const nm = html("span", "epq-nname", nc, t.name);
     const tint = mode_ === "tree" ? ctx.nameColors?.get(t.id) : null;
     if (tint) nm.style.color = tint;
     if (t.hasChildren) {
       nc.classList.add("has-children");
-      nc.addEventListener("click", () => ctx.onToggle?.(t.id));
+      chev.classList.add("is-toggle");
+      chev.addEventListener("click", (e) => { e.stopPropagation(); ctx.onToggle?.(t.id); });
     }
-    nc.addEventListener("dblclick", (e) => { if (!t.hasChildren || e.target === nm) ctx.onActivate?.(t.id); });
+    nc.addEventListener("click", (e) => {
+      if (e.target.closest(".epq-rename, .epq-rowgrip")) return;
+      // Without inline editing, a click on a parent's row still folds it, as in the original.
+      if (!ctx.onRename && t.hasChildren) { ctx.onToggle?.(t.id); return; }
+      select(t.id);
+    });
+    nc.addEventListener("dblclick", (e) => {
+      if (e.target.closest(".epq-rename, .epq-rowgrip, .epq-chev")) return;
+      if (ctx.onRename) startRename(nm, t, ctx);
+      else if (!t.hasChildren || e.target === nm) ctx.onActivate?.(t.id);
+    });
+    if (ctx.onContextMenu) nc.addEventListener("contextmenu", (e) => { if (e.target.closest(".epq-rename")) return; e.preventDefault(); select(t.id); ctx.onContextMenu(e, t.id); });
     if (cols.length) {
       const dc = html("div", "epq-dc", row);
       dc.style.width = `${detailW}px`;
@@ -233,6 +459,8 @@ export function drawChart(host, ctx) {
         c.style.width = `${col.width}px`;
         html("span", "epq-ct", c, cellText(col, t, env));
       }
+      if (ctx.onContextMenu) dc.addEventListener("contextmenu", (e) => { e.preventDefault(); select(t.id); ctx.onContextMenu(e, t.id); });
+      dc.addEventListener("click", () => select(t.id));
     }
   });
 
@@ -243,23 +471,38 @@ export function drawChart(host, ctx) {
   const pat = svg("pattern", { id: patternId, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
   svg("rect", { width: 3.5, height: 8, class: "epq-stripe" }, pat);
   // A task with its own `color` gets a striped pattern in that colour.
-  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH: ROW_H, barTop: BAR_TOP });
+  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH: ROW, barTop, radius: ctx.barRadius });
   const colorIds = new Map(barColors(bars).map((c, i) => [c, `${patternId}-c${i}`]));
   for (const [color, id] of colorIds) {
     const cp = svg("pattern", { id, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
     svg("rect", { width: 3.5, height: 8 }, cp).style.fill = color;
   }
 
-  for (const w of weekendSpans(axis, opts)) svg("rect", { x: w.x, y: 0, width: w.w, height: bodyH, class: "epq-weekend" }, bs);
+  if (ctx.shadeDays) {
+    for (const d of days) svg("rect", { x: d.x, y: 0, width: d.w, height: bodyH, class: `epq-day epq-day-${d.kind}` }, bs);
+  } else {
+    for (const w of weekendSpans(axis, opts)) svg("rect", { x: w.x, y: 0, width: w.w, height: bodyH, class: "epq-weekend" }, bs);
+  }
   for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: "epq-grid" }, bs);
   tasks.forEach((t, i) => {
-    const y = i * ROW_H;
-    svg("rect", { x: 0, y, width: axis.width, height: ROW_H, class: "epq-rowhit", "data-task": t.id }, bs);
-    svg("line", { x1: 0, x2: axis.width, y1: y + ROW_H, y2: y + ROW_H, class: "epq-grid" }, bs);
+    const y = i * ROW;
+    if (ctx.selectedId === t.id) svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowsel" }, bs);
+    svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowhit", "data-task": t.id }, bs);
+    svg("line", { x1: 0, x2: axis.width, y1: y + ROW, y2: y + ROW, class: "epq-grid" }, bs);
   });
+  // Holiday names, running down from the top of the day columns (day scale only).
+  if (ctx.holidayNames && scale === "day") {
+    for (const d of days) {
+      if (!d.name) continue;
+      const room = Math.max(0, Math.floor((bodyH - 8) / 11));
+      if (room < 2) continue;
+      const text = d.name.length > room ? `${d.name.slice(0, room - 1)}…` : d.name;
+      svg("text", { transform: `translate(${d.x + d.w / 2 - 4} 4) rotate(90)`, class: `epq-holiday-text epq-day-${d.kind}` }, bs).textContent = text;
+    }
+  }
 
   for (const b of bars) {
-    const y = b.row * ROW_H;
+    const y = b.row * ROW;
     const attrs = { x: b.x, y: y + b.y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar epq-bar-${b.kind}`, "data-task": b.id };
     if (b.kind === "actual") attrs.class += opts.hatch ? " is-hatched" : " is-solid";
     const r = svg("rect", attrs, bs);
@@ -271,17 +514,25 @@ export function drawChart(host, ctx) {
         if (b.kind === "progress" || (b.kind === "actual" && !opts.hatch)) r.style.fill = b.color;
       }
     }
+    const task = byId.get(b.id);
+    if (task) enableBarDrag(r, b, task, axis, host, ctx);
     if (b.label) svg("text", { x: b.label.x, y: y + b.label.y, "text-anchor": "middle", class: "epq-bar-label" }, bs).textContent = b.label.text;
   }
+
+  // Bars and empty timeline: click selects, double-click opens the quick editor, right-click the menu.
+  const taskAt = (e) => e.target.closest?.("[data-task]")?.getAttribute("data-task");
+  bs.addEventListener("click", (e) => { const id = taskAt(e); if (id) select(id); });
+  bs.addEventListener("dblclick", (e) => { const id = taskAt(e); if (id && ctx.onBarOpen) { e.preventDefault(); ctx.onBarOpen(id, e); } });
+  if (ctx.onContextMenu) bs.addEventListener("contextmenu", (e) => { const id = taskAt(e); if (!id) return; e.preventDefault(); select(id); ctx.onContextMenu(e, id); });
 
   // Tag labels: a small icon and the task's tags just beyond its bars; quiet on purpose, the tooltip has the full list.
   if (opts.tagLabels !== false) {
     const scheme = ctx.scheme ?? "dark";
-    const labels = tagLabels(tasks, bars, axis, (t, px) => measure(t, px, false));
+    const labels = tagLabels(tasks, bars, axis, (t, size) => measure(t, size, false));
     tasks.forEach((t, i) => {
       const lab = labels.get(t.id);
       if (!lab) return;
-      const g = svg("g", { class: "epq-tag", "data-task": t.id, transform: `translate(${lab.x} ${i * ROW_H + ROW_H / 2 - 6})` }, bs);
+      const g = svg("g", { class: "epq-tag", "data-task": t.id, transform: `translate(${lab.x} ${i * ROW + ROW / 2 - 6})` }, bs);
       svg("path", { d: TAG_ICON_D, class: "epq-tag-icon" }, g).style.fill = tagColor(t.tags[0], scheme);
       svg("text", { x: 13, y: 9.5, class: "epq-tag-text" }, g).textContent = lab.text;
     });
@@ -293,7 +544,7 @@ export function drawChart(host, ctx) {
     if (m.label) {
       svg("title", {}, line).textContent = m.label;
       const room = Math.max(0, Math.floor((bodyH - 12) / 6.5));
-      const text = m.label.length > room ? `${m.label.slice(0, Math.max(0, room - 1))}\u2026` : m.label;
+      const text = m.label.length > room ? `${m.label.slice(0, Math.max(0, room - 1))}…` : m.label;
       if (room > 0) svg("text", { transform: `translate(${m.x + 3} 6) rotate(90)`, class: "epq-marker-text" }, bs).textContent = text;
     }
   }
@@ -306,13 +557,20 @@ export function drawChart(host, ctx) {
   const apply = () => {
     if (keep) { scroller.scrollLeft = keep.left; scroller.scrollTop = keep.top; return; }
     const view = scroller.clientWidth || host.clientWidth || 800;
-    // Bring today into view. Snap so the timeline starts flush against the name column (no
+    // Bring today to the middle of the timeline. Snap so the timeline starts flush against the name column (no
     // half-hidden detail column); scroll left to see the detail columns.
-    const want = detailW + axis.todayX - (view - nameW) * 0.4;
+    const want = detailW + axis.todayX - (view - nameW) * 0.5;
     scroller.scrollLeft = want < detailW / 2 ? 0 : Math.max(detailW, want);
     scroller.scrollTop = keepTop;
   };
   apply();
   requestAnimationFrame(apply);
-  return { scroller, axis, detailW };
+  if (ctx.onScroll) {
+    let frame = 0;
+    scroller.addEventListener("scroll", () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; ctx.onScroll(scroller.scrollLeft, scroller.scrollTop); });
+    }, { passive: true });
+  }
+  return { scroller, axis, detailW, nameW, rowH: ROW };
 }

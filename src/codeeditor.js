@@ -87,7 +87,8 @@ export function createCodeEditor({ value = "", label = "YAML", onInput } = {}) {
   ta.addEventListener("input", () => { errorLine = 0; sync(); onInput?.(ta.value); });
   ta.addEventListener("scroll", sync);
   for (const ev of ["keyup", "click", "focus", "select"]) ta.addEventListener(ev, paintCaret);
-  document.addEventListener("selectionchange", () => { if (document.activeElement === ta) paintCaret(); });
+  const onSelection = () => { if (document.activeElement === ta) paintCaret(); };
+  document.addEventListener("selectionchange", onSelection);
 
   ta.value = value;
   queueMicrotask(sync);
@@ -96,6 +97,8 @@ export function createCodeEditor({ value = "", label = "YAML", onInput } = {}) {
     el,
     textarea: ta,
     getValue: () => ta.value,
+    // Removes the document listener (call when the editor is thrown away).
+    destroy() { document.removeEventListener("selectionchange", onSelection); },
     setValue(v) { ta.value = v; errorLine = 0; sync(); },
     setError(line) { errorLine = line > 0 ? line : 0; sync(); },
     focus: () => ta.focus(),

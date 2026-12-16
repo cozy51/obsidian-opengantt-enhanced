@@ -6,6 +6,7 @@
 import { makeAxis, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths } from "./columns.js";
 import { nameColors } from "./tree-colors.js";
+import { t as tr, fmtDate, scaleName } from "./i18n.js";
 
 export const FONT = "Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
 export const PAD = 8;
@@ -49,8 +50,7 @@ export function fitText(text, maxW, px, bold, measure = estimate) {
   return lo > 0 ? text.slice(0, lo).trimEnd() + "\u2026" : "\u2026";
 }
 
-const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-export const longDate = (d) => `${d.getUTCDate()} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+export const longDate = (d) => fmtDate(d, "ymd");
 
 // ---- Layout ----------------------------------------------------------------------------------
 
@@ -93,18 +93,18 @@ export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode
 
 function legendItems(model) {
   const items = [
-    { kind: "plan", text: "Planned" },
-    { kind: "actual", text: "Actual (striped, over planned)" },
+    { kind: "plan", text: tr("lg.planned") },
+    { kind: "actual", text: tr("lg.actual") },
   ];
-  if (model.opts.progress && model.tasks.some((t) => t.factOpen)) items.push({ kind: "progress", text: "Progress (started, no end \u2013 to today)" });
-  items.push({ kind: "today", text: "Today" });
-  if (model.opts.markers?.length) items.push({ kind: "marker", text: "Marker" });
+  if (model.opts.progress && model.tasks.some((t) => t.factOpen)) items.push({ kind: "progress", text: tr("lg.progress") });
+  items.push({ kind: "today", text: tr("lg.today") });
+  if (model.opts.markers?.length) items.push({ kind: "marker", text: tr("lg.markerShort") });
   items.push(
-    { kind: "dot", status: "idle", text: "Not started" },
-    { kind: "dot", status: "progress", text: "In progress" },
-    { kind: "dot", status: "overdue", text: "Overdue" },
-    { kind: "dot", status: "done", text: "Completed" },
-    { kind: "dot", status: "late", text: "Completed late" },
+    { kind: "dot", status: "idle", text: tr("st.idle") },
+    { kind: "dot", status: "progress", text: tr("st.progress") },
+    { kind: "dot", status: "overdue", text: tr("st.overdue") },
+    { kind: "dot", status: "done", text: tr("st.done") },
+    { kind: "dot", status: "late", text: tr("st.late") },
   );
   return items;
 }
@@ -202,7 +202,7 @@ export function renderSvg(model, o = {}) {
     `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" stroke="${T.line}"${extra}/>`;
   const dim = ` stroke-opacity="${T.lineAlpha}"`;
 
-  out.push(`<text x="10" y="${headH / 2}" dy=".35em" font-weight="600" fill="${T.fg}">Name</text>`);
+  out.push(`<text x="10" y="${headH / 2}" dy=".35em" font-weight="600" fill="${T.fg}">${esc(tr("col.name"))}</text>`);
   for (const c of cols) {
     out.push(`<text x="${n(c.x + 10)}" y="${headH / 2}" dy=".35em" font-weight="600" fill="${T.fg}">${esc(fitText(c.col.label, c.w - 14, px, true, measure))}</text>`);
   }
@@ -328,9 +328,8 @@ export function renderSvg(model, o = {}) {
 }
 
 export function describeView(model) {
-  const what = model.mode === "planned" ? "Planned" : model.mode === "actual" ? "Actual" : "Planned and actual";
-  const scale = model.scale[0].toUpperCase() + model.scale.slice(1);
-  return `${what} \u00B7 ${scale} scale \u00B7 ${longDate(model.today)}`;
+  const what = tr(model.mode === "planned" ? "ex.viewPlanned" : model.mode === "actual" ? "ex.viewActual" : "ex.viewBoth");
+  return `${what} \u00B7 ${tr("ex.scale", { s: scaleName(model.scale) })} \u00B7 ${longDate(model.today)}`;
 }
 
 // One standalone SVG for the whole chart (PNG and SVG export). Pass a model laid out with density "screen".
@@ -375,7 +374,7 @@ const csvCell = (v) => {
 // Every task (collapsed or not) with its level, then the chosen columns as plain values: ISO dates, numbers.
 export function buildCsv(tasks, columns, today) {
   const env = { today };
-  const rows = [["Task", "Level", ...columns.map((c) => c.label)]];
+  const rows = [[tr("ex.task"), tr("ex.level"), ...columns.map((c) => c.label)]];
   for (const t of tasks) {
     rows.push([t.name, (t.depth ?? 0) + 1, ...columns.map((c) => (c.raw ? c.raw(t, env) : cellText(c, t, env)))]);
   }
