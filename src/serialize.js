@@ -129,23 +129,40 @@ function emitMap(obj, indent, lines) {
   for (const [k, v] of Object.entries(obj)) emit(/^[\w.-]+$/.test(k) ? k : q(k), v, indent, lines);
 }
 
+// The fields every canonical row has, in the order they are written. fieldLines() writes one of them (at key indent
+// `p`), or nothing when it is empty; OpenGantt Enhanced uses it to change a single line of hand-written YAML.
+export const ROW_FIELDS = ["label", "plan", "fact", "progress", "color", "tags", "notes"];
+export function fieldLines(row, f, p) {
+  const sub = [];
+  const pad = " ".repeat(p);
+  if (f === "label") emit("label", row.label || "Untitled", p, sub);
+  else if (f === "plan" || f === "fact") {
+    // a range with no start date is still being typed in the visual editor: leave it out of the text for now
+    const rs = (row[f] ?? []).filter((r) => r[0]);
+    if (rs.length) sub.push(`${pad}${f}: ${ranges(rs)}`);
+  } else if (f === "progress") {
+    if (row.progress !== "" && row.progress != null) {
+      const txt = String(row.progress).trim();
+      sub.push(`${pad}progress: ${/^\d+(\.\d+)?%?$/.test(txt) ? txt : q(txt)}`);
+    }
+  } else if (f === "color") { if (row.color) emit("color", row.color, p, sub); }
+  else if (f === "tags") { if (row.tags?.length) sub.push(`${pad}tags: ${flowList(row.tags)}`); }
+  else if (f === "notes") { if (row.notes) emit("notes", row.notes, p, sub); }
+  return sub;
+}
+
+// One row (and its children) as YAML lines, its dash at `indent`.
+export function rowLines(row, indent) {
+  const lines = [];
+  emitRow(row, indent, lines);
+  return lines;
+}
+
 function emitRow(row, indent, lines) {
   const pad = " ".repeat(indent);
   const sub = [];
   const p = indent + 2;
-  emit("label", row.label || "Untitled", p, sub);
-  // a range with no start date is still being typed in the visual editor: leave it out of the text for now
-  const plan = (row.plan ?? []).filter((r) => r[0]);
-  const fact = (row.fact ?? []).filter((r) => r[0]);
-  if (plan.length) sub.push(`${" ".repeat(p)}plan: ${ranges(plan)}`);
-  if (fact.length) sub.push(`${" ".repeat(p)}fact: ${ranges(fact)}`);
-  if (row.progress !== "" && row.progress != null) {
-    const txt = String(row.progress).trim();
-    sub.push(`${" ".repeat(p)}progress: ${/^\d+(\.\d+)?%?$/.test(txt) ? txt : q(txt)}`);
-  }
-  if (row.color) emit("color", row.color, p, sub);
-  if (row.tags?.length) sub.push(`${" ".repeat(p)}tags: ${flowList(row.tags)}`);
-  if (row.notes) emit("notes", row.notes, p, sub);
+  for (const f of ROW_FIELDS) sub.push(...fieldLines(row, f, p));
   for (const [k, v] of Object.entries(row.extra ?? {})) emit(/^[\w. -]+$/.test(k) && !/^\s|\s$/.test(k) ? k : q(k), v, p, sub, { dates: true });
   if (row.children?.length) {
     sub.push(`${" ".repeat(p)}children:`);
@@ -183,6 +200,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // Each operation edits `rows` in place and returns the path of the row to keep selected (or null).
 export const ops = {
+  copySuffix: " (copy)", // the UI sets this to the current language's suffix
   add(rows, path, { child = false, row = emptyRow() } = {}) {
     if (!path) { rows.push(row); return [rows.length - 1]; }
     if (child) {
@@ -206,7 +224,7 @@ export const ops = {
     const list = listOf(rows, path);
     const i = path[path.length - 1];
     const copy = clone(list[i]);
-    copy.label = `${copy.label} (copy)`;
+    copy.label = `${copy.label}${ops.copySuffix}`;
     list.splice(i + 1, 0, copy);
     return [...path.slice(0, -1), i + 1];
   },
