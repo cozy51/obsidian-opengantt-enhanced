@@ -5,14 +5,15 @@
 // A layout is { order: [every column id, in display order], shown: Set of ids }.
 import { DAY, taskStatus } from "./timeline.js";
 import { normKey, planSegsOf, factSegsOf } from "./model.js";
+import { t as tr, fmtDate, getLocale } from "./i18n.js";
 
 export function fmt(d) {
-  return d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }) : "–";
+  return d ? fmtDate(d, getLocale() === "ja" ? "ymd" : "ymdShort") : "–";
 }
 export const iso = (d) => (d ? d.toISOString().slice(0, 10) : "");
 
 const inclusiveDays = (a, b) => Math.round((b - a) / DAY) + 1;
-const plural = (n) => `${n} d`;
+const plural = (n) => tr("cell.days", { n });
 
 // Days a task slipped against its plan: + late, - early. A finished task compares its actual end
 // to the planned end; an unfinished one that is past its planned end counts up to today.
@@ -54,13 +55,13 @@ export function actualDays(t, today) {
 
 // "7 Sep 26 – 12 Sep 26; 21 Sep 26 – 25 Sep 26" for the table; "2026-09-07..2026-09-12; ..." for CSV.
 // An open last range reads "7 Sep 26 – ongoing".
-const rangeText = (s, open) => (open ? `${fmt(s.start)} – ongoing` : +s.end === +s.start ? fmt(s.start) : `${fmt(s.start)} – ${fmt(s.end)}`);
+const rangeText = (s, open) => (open ? `${fmt(s.start)} – ${tr("cell.ongoing")}` : +s.end === +s.start ? fmt(s.start) : `${fmt(s.start)} – ${fmt(s.end)}`);
 const rangeRaw = (s, open) => `${iso(s.start)}..${open ? "" : iso(s.end)}`;
 const planRanges = (t) => planSegsOf(t).map((s) => rangeText(s, false)).join("; ");
 const actualRanges = (t) => factSegsOf(t).map((s) => rangeText(s, s.open)).join("; ");
 
 const STATUS_RANK = { overdue: 0, progress: 1, idle: 2, late: 3, done: 4 }; // the order the Status column sorts in
-export const STATUS_TEXT = { idle: "Not started", progress: "In progress", overdue: "Overdue", done: "Completed", late: "Completed late" };
+export const STATUS_TEXT = new Proxy({}, { get: (_, k) => tr(`st.${String(k)}`) });
 
 const dayText = (n) => (n == null ? "–" : plural(n));
 
@@ -70,14 +71,14 @@ const BUILTIN = [
   { id: "planStart", label: "Start planned", width: 92, get: (t) => fmt(t.datePlannedStart), raw: (t) => iso(t.datePlannedStart) },
   { id: "planEnd", label: "End planned", width: 92, get: (t) => fmt(t.datePlannedEnd), raw: (t) => iso(t.datePlannedEnd) },
   { id: "actualStart", label: "Start actual", width: 92, get: (t) => fmt(t.dateActualStart), raw: (t) => iso(t.dateActualStart) },
-  { id: "actualEnd", label: "End actual", width: 92, get: (t) => (t.factOpen ? "ongoing" : fmt(t.dateActualEnd)), raw: (t) => (t.factOpen ? "" : iso(t.dateActualEnd)) },
+  { id: "actualEnd", label: "End actual", width: 92, get: (t) => (t.factOpen ? tr("cell.ongoing") : fmt(t.dateActualEnd)), raw: (t) => (t.factOpen ? "" : iso(t.dateActualEnd)) },
   { id: "planDays", label: "Planned days", width: 112, get: (t) => dayText(plannedDays(t)), raw: (t) => plannedDays(t) ?? "" },
   { id: "actualDays", label: "Actual days", width: 104, get: (t, e) => dayText(actualDays(t, e.today)), raw: (t, e) => actualDays(t, e.today) ?? "" },
   {
     id: "variance", label: "Variance", width: 84,
     get: (t, e) => {
       const v = varianceDays(t, e.today);
-      return v == null ? "–" : v === 0 ? "On time" : `${v > 0 ? "+" : "\u2212"}${Math.abs(v)} d`;
+      return v == null ? "–" : v === 0 ? tr("cell.onTime") : `${v > 0 ? "+" : "\u2212"}${tr("cell.days", { n: Math.abs(v) })}`;
     },
     raw: (t, e) => varianceDays(t, e.today) ?? "",
   },
@@ -108,8 +109,9 @@ export function humanize(key) {
 // Built-in columns plus a custom column for every extra key found on the tasks (e.g. `owner: Sam`)
 // and for every name in `extraKeys` that matches nothing (a `columns:` entry for a key no row has yet).
 export function buildColumns(tasks, extraKeys = []) {
-  const cols = BUILTIN.map((c) => ({ ...c, builtin: true }));
-  const builtinNames = new Set(cols.flatMap((c) => [normKey(c.id), normKey(c.label)]));
+  // `en` keeps the English heading so `columns: [Start planned]` still matches whatever language the UI is in.
+  const cols = BUILTIN.map((c) => ({ ...c, en: c.label, label: tr(`col.${c.id}`), builtin: true }));
+  const builtinNames = new Set(cols.flatMap((c) => [normKey(c.id), normKey(c.en)]));
   const seen = new Map(); // normalised key -> { key, longest }
 
   const note = (key, text) => {
@@ -124,7 +126,7 @@ export function buildColumns(tasks, extraKeys = []) {
 
   for (const [n, { key, longest }] of seen) {
     const clash = builtinNames.has(n); // e.g. a `status:` key next to the computed Status column
-    const label = clash ? `${humanize(key)} (custom)` : humanize(key);
+    const label = clash ? tr("col.custom", { label: humanize(key) }) : humanize(key);
     cols.push({
       id: `key:${n}`,
       key,
@@ -148,7 +150,7 @@ function lookup(t, n) {
 export function matchColumn(cols, token) {
   const n = normKey(token);
   if (!n) return null;
-  const hit = cols.find((c) => normKey(c.id) === n || normKey(c.label) === n || (c.key && normKey(c.key) === n));
+  const hit = cols.find((c) => normKey(c.id) === n || normKey(c.label) === n || (c.en && normKey(c.en) === n) || (c.key && normKey(c.key) === n));
   return hit ? hit.id : null;
 }
 
