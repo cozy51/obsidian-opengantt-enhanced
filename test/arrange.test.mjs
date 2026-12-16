@@ -130,7 +130,7 @@ assert.ok(customCssTemplate().includes("--og-bg:") && customCssTemplate().includ
 const made = new Map();
 const doc = { head: { appendChild: (e) => made.set(e.id, e) }, getElementById: (id) => made.get(id) ?? null, createElement: () => ({ id: "", textContent: "" }) };
 installThemeStyles(doc, "a{}"); installThemeStyles(doc, "b{}");
-assert.equal(made.size, 2); assert.equal(made.get("og-custom-css").textContent, "b{}"); assert.ok(made.get("og-themes").textContent.includes("nord"));
+assert.equal(made.size, 2); assert.equal(made.get("oge-custom-css").textContent, "b{}"); assert.ok(made.get("oge-themes").textContent.includes("nord"));
 
 // ---- one version everywhere
 const v = readVersion();
