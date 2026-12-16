@@ -3,14 +3,13 @@
 // and the today line ALL go through it, so they can never disagree.
 
 import { planSegsOf, factSegsOf } from "./model.js";
+import { fmtDate } from "./i18n.js";
 
 export const DAY = 86400000;
 export const PPD = { day: 28, week: 9, month: 3, year: 0.9 }; // pixels per day for each scale
 
 const utc = (y, m, d) => new Date(Date.UTC(y, m, d));
 const addDays = (d, n) => new Date(+d + n * DAY);
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export function startOfUnit(d, scale) {
   if (scale === "week") return addDays(d, -((d.getUTCDay() + 6) % 7)); // Monday
@@ -44,12 +43,12 @@ export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, 
   for (let u = start; u < end; u = nextUnit(u, scale)) {
     const n = nextUnit(u, scale);
     let label;
-    if (scale === "day") label = String(u.getUTCDate());
-    else if (scale === "week") label = `${u.getUTCDate()} ${MONTHS[u.getUTCMonth()]}`;
-    else if (scale === "month") label = MONTHS[u.getUTCMonth()];
-    else label = String(u.getUTCFullYear());
+    if (scale === "day") label = fmtDate(u, "d");
+    else if (scale === "week") label = fmtDate(u, "md");
+    else if (scale === "month") label = fmtDate(u, "month");
+    else label = fmtDate(u, "year");
     // Shorter labels to fall back on when a cell is too narrow (used by print, which squeezes the axis).
-    const alts = scale === "week" ? [String(u.getUTCDate())] : scale === "month" ? [MONTHS[u.getUTCMonth()][0]] : [];
+    const alts = scale === "week" ? [fmtDate(u, "d")] : scale === "month" ? [fmtDate(u, "monthShort")] : [];
     bottom.push({ from: x(u), to: x(n), label, alts, date: u });
   }
 
@@ -57,13 +56,12 @@ export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, 
   if (scale === "day" || scale === "week") {
     for (let u = utc(start.getUTCFullYear(), start.getUTCMonth(), 1); u < end; u = utc(u.getUTCFullYear(), u.getUTCMonth() + 1, 1)) {
       const n = utc(u.getUTCFullYear(), u.getUTCMonth() + 1, 1);
-      const m = u.getUTCMonth();
-      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: `${MONTHS_LONG[m]} ${u.getUTCFullYear()}`, alts: [`${MONTHS[m]} ${u.getUTCFullYear()}`, MONTHS[m]] });
+      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: fmtDate(u, "ym"), alts: [fmtDate(u, "ymShort"), fmtDate(u, "month")] });
     }
   } else if (scale === "month") {
     for (let u = utc(start.getUTCFullYear(), 0, 1); u < end; u = utc(u.getUTCFullYear() + 1, 0, 1)) {
       const n = utc(u.getUTCFullYear() + 1, 0, 1);
-      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: String(u.getUTCFullYear()), alts: [`'${String(u.getUTCFullYear()).slice(2)}`] });
+      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: fmtDate(u, "year"), alts: [fmtDate(u, "yearShort")] });
     }
   }
   return { start, end, scale, ppd, width: x(end), x, bottom, top, todayX: x(today) + ppd / 2 };
@@ -93,6 +91,23 @@ export function weekendSpans(axis, opts) {
   return out;
 }
 
+// Enhanced: one shaded column per Saturday, Sunday, public holiday and company holiday, as [{ x, w, kind, name, date }].
+// Day and week scales only (a day is at least 9px wide there). Purely visual: nothing else reads it.
+export function daySpans(axis, { saturday = true, sunday = true, holidays = null } = {}) {
+  if (axis.scale !== "day" && axis.scale !== "week") return [];
+  const out = [];
+  for (let d = axis.start; d < axis.end; d = new Date(+d + DAY)) {
+    const dow = d.getUTCDay();
+    const hol = holidays?.get(d.toISOString().slice(0, 10));
+    let kind = null;
+    if (hol) kind = hol.kind === "company" ? "company" : "holiday";
+    else if (dow === 0 && sunday) kind = "sunday";
+    else if (dow === 6 && saturday) kind = "saturday";
+    if (kind) out.push({ x: axis.x(d), w: axis.ppd, kind, name: hol?.name ?? "", date: d });
+  }
+  return out;
+}
+
 // The distinct custom task colours used by a list of bars, in first-seen order (each needs its own hatch pattern).
 export const barColors = (bars) => [...new Set(bars.map((b) => b.color).filter(Boolean))];
 
@@ -113,13 +128,13 @@ export function barsFor(t, axis, mode, opts, today) {
   const out = [];
   const span = (a, b) => ({ x: axis.x(a), w: Math.max(MIN_W, ((+b - +a) / DAY + 1) * axis.ppd) });
   if (mode !== "actual") {
-    for (const s of planSegsOf(t)) out.push({ kind: "plan", ...span(s.start, s.end) });
+    planSegsOf(t).forEach((s, seg) => out.push({ kind: "plan", seg, ...span(s.start, s.end) }));
   }
   if (mode !== "planned") {
-    for (const s of factSegsOf(t)) {
+    factSegsOf(t).forEach((s, seg) => {
       const end = s.open ? (today > s.start ? today : s.start) : s.end;
-      out.push({ kind: s.open && opts.progress ? "progress" : "actual", ...span(s.start, end) });
-    }
+      out.push({ kind: s.open && opts.progress ? "progress" : "actual", seg, fact: true, open: !!s.open, ...span(s.start, end) });
+    });
   }
   return out;
 }
@@ -152,13 +167,13 @@ export function headerShapes(axis, headH, pick) {
 
 // Every bar (plus the % label on progress bars) for a list of rows, in row-relative coordinates:
 // `row` is the index into `tasks`, `y` is measured from the top of that row.
-export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop }) {
+export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius = null }) {
   const barH = rowH - barTop * 2;
   const out = [];
   tasks.forEach((t, row) => {
     for (const b of barsFor(t, axis, mode, opts, today)) {
       const inset = b.kind === "progress" ? barH * 0.12 : 0;
-      const bar = { row, id: t.id, kind: b.kind, color: t.color ?? null, x: b.x, y: barTop + inset, w: b.w, h: barH - inset * 2, rx: Math.min(5, barH / 2) };
+      const bar = { row, id: t.id, kind: b.kind, seg: b.seg, fact: !!b.fact, open: !!b.open, color: t.color ?? null, x: b.x, y: barTop + inset, w: b.w, h: barH - inset * 2, rx: Math.min(radius ?? 5, barH / 2) };
       if (b.kind === "progress" && b.w >= 44 && t.progress) bar.label = { x: b.x + b.w / 2, y: rowH / 2, text: `${t.progress}%` };
       out.push(bar);
     }
