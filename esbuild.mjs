@@ -26,7 +26,7 @@ const ENTRY = "src/main.js";        // the plugin entry point
 const OUT_JS = "main.js";           // what Obsidian loads
 const OUT_CSS = "styles.css";       // what Obsidian loads alongside it
 const MANIFEST = "manifest.json";   // copied into the vault, never built
-const PLUGIN_DIR = "gantt";         // folder name under .obsidian/plugins
+const PLUGIN_DIR = "opengantt-enhanced";        // folder name under .obsidian/plugins
 
 // Provided by the host at runtime - must not be bundled.
 const EXTERNAL = ["obsidian", "electron", "@codemirror/*", "@lezer/*"];
@@ -171,7 +171,7 @@ if (vaultArg) {
 } else {
   console.log("");
   console.log("  Next: copy main.js, manifest.json and styles.css into");
-  console.log("        <vault>/.obsidian/plugins/gantt/");
+  console.log("        <vault>/.obsidian/plugins/opengantt-enhanced/");
   console.log("");
   console.log("  Or install automatically by passing the vault folder:");
   console.log("        npm run build -- \"C:\\path\\to\\your\\vault\"");
