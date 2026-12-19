@@ -2,7 +2,9 @@
 import { makeAxis, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
-import { t as tr, fmtDate, weekdayName } from "./i18n.js";
+import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
+import { MINUTE, durationText, segStop } from "./datetime.js";
+import { paneWidths, thumbGeometry, posFromThumb, wheelDelta, isSideways, clampScroll } from "./viewport.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ROW_H = 40;
@@ -138,14 +140,27 @@ function dragText(start, end, open) {
   return `${fmtDate(start, "mdw")} – ${fmtDate(end, "mdw")}  ${len}`;
 }
 
-// Drag a bar to move it, or one of its ends to change the start or end date. Snaps to whole days at every scale.
-// Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, startDays, endDays) runs once on release.
+// Enhanced: the label for a timed range while dragging: "12/21（月） 08:30 – 10:00  1時間30分".
+function dragTextTimed(start, stop, open) {
+  if (open) return fmtTimeRange(start, stop, { openWord: tr("tip.nowWord") });
+  return `${fmtTimeRange(start, stop)}  ${durationText(stop - start, tr)}`;
+}
+
+// Drag a bar to move it, or one of its ends to change the start or end. A date-only range snaps to whole days at every
+// scale. A timed range snaps to the chart's snap interval on the hour scale (to whole days on the others), through the
+// axis' own time(px), so hidden (compressed) hours are skipped correctly.
+// Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, change) runs once on release, where change is
+// { dS, dE } in days (date-only) or { start, stop } in ms (timed).
 function enableBarDrag(rect, bar, task, axis, host, ctx) {
   const seg = (bar.fact ? factSegsOf(task) : planSegsOf(task))[bar.seg];
   const derived = bar.fact ? task.factDerived : task.planDerived;
   if (!seg || derived || !ctx.onBarDrag) return;
   rect.classList.add("is-draggable");
   const canEnd = !bar.open;
+  const timed = !!seg.timed;
+  const fine = timed && axis.scale === "hour";
+  const snapMs = (axis.snap ?? 15) * MINUTE;
+  const snap = (ms) => Math.round(ms / snapMs) * snapMs;
   const zone = (e) => {
     const r = rect.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -170,8 +185,12 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
     const bx = bar.x;
     const bw = bar.w;
     const spanDays = Math.round((seg.end - seg.start) / DAY); // end - start, in days
+    const start0 = +seg.start;
+    const stop0 = bar.open ? Math.max(+seg.end, start0) : segStop(seg);
     let dS = 0;
     let dE = 0;
+    let ns = start0;
+    let ne = stop0;
     let moved = false;
     const label = html("div", "epq-drag-label", host);
     label.style.display = "none";
@@ -190,17 +209,24 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
         label.style.display = "";
         doc.body.classList.add(mode === "move" ? "epq-dragging-move" : "epq-dragging-resize");
       }
-      const days = Math.round(dx / axis.ppd);
-      if (mode === "move") { dS = days; dE = days; }
-      else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
-      else { dS = 0; dE = Math.max(days, -spanDays); }
-      const x = bx + dS * axis.ppd;
-      const w = Math.max(5, bw + (dE - dS) * axis.ppd);
+      if (fine) {
+        // Positions -> instants through the axis (which knows about hidden hours), then snap.
+        const minLen = stop0 > start0 ? snapMs : 0;
+        if (mode === "move") { ns = snap(axis.time(axis.x(start0) + dx)); ne = ns + (stop0 - start0); }
+        else if (mode === "start") { ns = Math.min(snap(axis.time(axis.x(start0) + dx)), stop0 - minLen); ne = stop0; }
+        else { ns = start0; ne = Math.max(snap(axis.time(axis.x(stop0) + dx, true)), start0 + minLen); }
+      } else {
+        const days = Math.round(dx / axis.ppd);
+        if (mode === "move") { dS = days; dE = days; }
+        else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
+        else { dS = 0; dE = Math.max(days, -spanDays); }
+        ns = start0 + dS * DAY;
+        ne = stop0 + dE * DAY;
+      }
+      const x = axis.x(ns);
       rect.setAttribute("x", x);
-      rect.setAttribute("width", w);
-      const s = new Date(+seg.start + dS * DAY);
-      const en = new Date(+seg.end + dE * DAY);
-      label.textContent = dragText(s, en, bar.open);
+      rect.setAttribute("width", Math.max(5, axis.x(ne) - x));
+      label.textContent = timed ? dragTextTimed(ns, ne, bar.open) : dragText(new Date(ns), new Date(+seg.end + dE * DAY), bar.open);
       place(ev);
     };
     const up = (ev) => {
@@ -211,10 +237,11 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
       label.remove();
       delete rect.dataset.dragging;
       rect.classList.remove("is-dragging");
-      if (moved && ev && (dS || dE)) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, dS, dE);
+      const changed = ns !== start0 || ne !== stop0;
+      if (moved && ev && changed) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, timed ? { start: ns, stop: ne } : { dS, dE });
       else if (moved) { rect.setAttribute("x", bx); rect.setAttribute("width", bw); }
     };
-    const cancel = () => { dS = 0; dE = 0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
+    const cancel = () => { ns = start0; ne = stop0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
     doc.addEventListener("pointermove", move);
     doc.addEventListener("pointerup", up);
     doc.addEventListener("pointercancel", cancel);
@@ -303,7 +330,8 @@ function enableRowDrag(grip, task, index, body, scroller, rows, rowH, ctx) {
 //        onRowDrop(id, gap) (null = rows can't be dragged right now), rowDragHint }
 export function drawChart(host, ctx) {
   const { tasks, collapsed, scale, mode, opts, today, patternId } = ctx;
-  const env = { today };
+  const now = ctx.now ?? today;
+  const env = { today, now };
   const ROW = ctx.rowH ?? ROW_H;
   const barH = Math.max(6, Math.min(ROW - 4, ctx.barH ?? ROW - BAR_TOP * 2));
   const barTop = (ROW - barH) / 2;
@@ -312,24 +340,40 @@ export function drawChart(host, ctx) {
   const shown = ctx.showTable === false ? [] : ctx.columns ?? [];
   // Widths: automatic (fit the text) unless the user dragged a column to a size.
   const W = columnWidths({ tasks, columns: shown, measure, env, px, manual: ctx.widths ?? {} });
-  const nameW = W.name;
   const cols = shown.map((c) => ({ ...c, width: W.cols.get(c.id) }));
   const detailW = cols.reduce((a, c) => a + c.width, 0);
 
+  // What was on screen before this redraw: keep it (an edit, a fold, a new column must not jump the view).
   const old = host.querySelector(".epq-chart");
-  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday ? { left: old.scrollLeft, top: old.scrollTop } : null;
-  const keepTop = old ? old.scrollTop : 0;
+  const oldInfo = old ? parseFloat(old.firstElementChild?.style.getPropertyValue("--epq-info-x")) || 0 : 0;
+  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday && ctx.centerTime == null ? { left: old.scrollLeft, top: old.scrollTop, info: oldInfo } : null;
+  const keepTop = ctx.scroll?.top ?? (old ? old.scrollTop : 0);
+  host.__epqDispose?.();
   host.textContent = "";
 
-  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts));
-  const totalW = nameW + detailW + axis.width;
+  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts), opts.time);
+  const hour = axis.scale === "hour";
+  // Enhanced: the name column and the information columns stay on the left while the timeline scrolls; the
+  // information columns get a pane of their own (with its own scrollbar) so they never squeeze the timeline away.
+  const hostW = ctx.hostWidth ?? host.clientWidth ?? 0;
+  const pinned = ctx.pinNames !== false;
+  const pane = paneWidths({ hostW, nameW: W.name, detailW, axisW: axis.width, infoPref: ctx.infoW ?? null, pinNames: pinned });
+  const nameW = pane.nameW;
+  const infoW = pane.infoW;
+  const leftW = nameW + infoW;
+  const infoMax = Math.max(0, detailW - infoW);
+  let infoX = clampScroll(keep?.info ?? ctx.infoX ?? 0, infoMax);
+  const totalW = leftW + axis.width;
   const bodyH = Math.max(1, tasks.length) * ROW;
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
-  const scroller = html("div", "epq-chart", host);
+  const scroller = html("div", `epq-chart${pane.pinned ? " is-pinned" : ""}${ctx.pan !== false ? " is-pannable" : ""}`, host);
   scroller.style.fontSize = `${px}px`;
+  if (ctx.scrollerMax > 0) scroller.style.maxHeight = `${ctx.scrollerMax}px`;
   const inner = html("div", "epq-inner", scroller);
   inner.style.width = `${totalW}px`;
+  inner.style.setProperty("--epq-info-x", `${infoX}px`);
+  inner.style.setProperty("--epq-name-w", `${nameW}px`);
 
   // ---- header ----
   const arrow = (id) => (ctx.sort?.id === id ? (ctx.sort.dir === "desc" ? " ▼" : " ▲") : "");
@@ -345,7 +389,9 @@ export function drawChart(host, ctx) {
   addResizeGrip(nh, "name", nameW, WIDTH_LIMITS.name, ctx);
   const headCells = [];
   if (cols.length) {
-    const dh = html("div", "epq-dh", head);
+    const dhw = html("div", "epq-dhw", head);
+    dhw.style.width = `${infoW}px`;
+    const dh = html("div", "epq-dh", dhw);
     dh.style.width = `${detailW}px`;
     for (const col of cols) {
       const c = html("div", "epq-hcell epq-hcol", dh, `${col.label}${arrow(col.id)}`);
@@ -377,9 +423,20 @@ export function drawChart(host, ctx) {
     if (d.name) svg("title", {}, r).textContent = `${fmtDate(d.date, "mdw")} ${d.name}`;
   }
 
+  // Hour scale: non-working time in the time row too, so the header reads like the body.
+  if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: tier, width: o.w, height: tier, class: `epq-off epq-off-${o.kind}` }, hs);
   const hdr = headerShapes(axis, HEAD_H);
-  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: "epq-hline" }, hs);
+  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: `epq-hline${l.day ? " epq-hdaysep" : ""}${l.minor ? " is-minor" : ""}` }, hs);
   for (const t of hdr.texts) {
+    // Hour scale: each date label takes the colour of its day (Saturday blue, Sunday and holidays red).
+    if (hour && t.top && t.date) {
+      const kind = dayKind.get(+t.date)?.kind ?? (t.date.getUTCDay() === 0 ? "sunday" : t.date.getUTCDay() === 6 ? "saturday" : "");
+      const g = svg("g", { class: `epq-hdaytext${kind ? ` is-${kind}` : ""}` }, hs);
+      svg("text", { x: t.x, y: t.y, class: "epq-htext epq-htop" }, g).textContent = t.text;
+      const hol = dayKind.get(+t.date);
+      svg("title", {}, g).textContent = `${fmtDate(t.date, "ymdw")}${hol?.name ? ` ${hol.name}` : ""}`;
+      continue;
+    }
     // Day scale: the date over its weekday ("17" / "木"), Saturday blue, Sunday and holidays red.
     if (scale === "day" && !t.top && axis.ppd >= 18) {
       const cell = axis.bottom.find((b) => Math.abs((b.from + b.to) / 2 - t.x) < 0.5);
@@ -417,7 +474,7 @@ export function drawChart(host, ctx) {
     if (ctx.selectedId === t.id) row.classList.add("is-selected");
     // Name colouring: "tree" gives every branch its own family colour and shows status as a dot; "status" colours the
     // text by status; "none" leaves it plain.
-    const status = taskStatus(t, today);
+    const status = taskStatus(t, today, now);
     const mode_ = opts.nameColors ?? "tree";
     const nc = html("div", `epq-nc${mode_ === "status" ? ` epq-st-${status}` : ""}`, row);
     nc.style.width = `${nameW}px`;
@@ -451,7 +508,9 @@ export function drawChart(host, ctx) {
     });
     if (ctx.onContextMenu) nc.addEventListener("contextmenu", (e) => { if (e.target.closest(".epq-rename")) return; e.preventDefault(); select(t.id); ctx.onContextMenu(e, t.id); });
     if (cols.length) {
-      const dc = html("div", "epq-dc", row);
+      const dcw = html("div", "epq-dcw", row);
+      dcw.style.width = `${infoW}px`;
+      const dc = html("div", "epq-dc", dcw);
       dc.style.width = `${detailW}px`;
       for (const col of cols) {
         const extra = col.cls ? ` ${col.cls(t, env)}` : "";
@@ -466,7 +525,7 @@ export function drawChart(host, ctx) {
 
   // ---- body: timeline (one SVG) ----
   const bs = svg("svg", { width: axis.width, height: bodyH, class: "epq-bsvg" }, body);
-  bs.style.left = `${nameW + detailW}px`;
+  bs.style.left = `${leftW}px`;
   const defs = svg("defs", {}, bs);
   const pat = svg("pattern", { id: patternId, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
   svg("rect", { width: 3.5, height: 8, class: "epq-stripe" }, pat);
@@ -483,7 +542,19 @@ export function drawChart(host, ctx) {
   } else {
     for (const w of weekendSpans(axis, opts)) svg("rect", { x: w.x, y: 0, width: w.w, height: bodyH, class: "epq-weekend" }, bs);
   }
-  for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: "epq-grid" }, bs);
+  if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: 0, width: o.w, height: bodyH, class: `epq-off epq-off-${o.kind}` }, bs);
+  for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: b.minor ? "epq-grid is-minor" : "epq-grid" }, bs);
+  if (hour) {
+    // A clear line between days, and a seam wherever hidden time was cut out of the axis.
+    for (const d of axis.top) if (d.from > 0) svg("line", { x1: d.from, x2: d.from, y1: 0, y2: bodyH, class: "epq-daysep" }, bs);
+    for (const sm of axis.seams) {
+      const g = svg("g", { class: `epq-seam epq-seam-${sm.kind}` }, bs);
+      svg("rect", { x: sm.x - 2, y: 0, width: 4, height: bodyH, class: "epq-seam-hit" }, g);
+      svg("line", { x1: sm.x - 1.5, x2: sm.x - 1.5, y1: 0, y2: bodyH }, g);
+      svg("line", { x1: sm.x + 1.5, x2: sm.x + 1.5, y1: 0, y2: bodyH }, g);
+      svg("title", {}, g).textContent = `${fmtTimeRange(sm.from, sm.to)} (${tr("tm.hide")})`;
+    }
+  }
   tasks.forEach((t, i) => {
     const y = i * ROW;
     if (ctx.selectedId === t.id) svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowsel" }, bs);
@@ -505,6 +576,7 @@ export function drawChart(host, ctx) {
     const y = b.row * ROW;
     const attrs = { x: b.x, y: y + b.y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar epq-bar-${b.kind}`, "data-task": b.id };
     if (b.kind === "actual") attrs.class += opts.hatch ? " is-hatched" : " is-solid";
+    if (b.squeezed) attrs.class += " is-squeezed"; // runs through hidden non-working time
     const r = svg("rect", attrs, bs);
     if (b.kind === "actual" && opts.hatch) r.style.fill = `url(#${b.color ? colorIds.get(b.color) : patternId})`;
     if (b.color) {
@@ -553,24 +625,230 @@ export function drawChart(host, ctx) {
   svg("line", { x1: axis.todayX, x2: axis.todayX, y1: 0, y2: bodyH, class: "epq-today" }, bs);
   svg("line", { x1: axis.todayX, x2: axis.todayX, y1: HEAD_H - 9, y2: HEAD_H, class: "epq-today" }, hs);
 
-  // ---- scroll position ----
+  // ---- scrolling (Enhanced) ----
+  // The timeline's position is scroller.scrollLeft; with the left panes pinned, scrollLeft 0 shows the axis from its
+  // start right beside them. `base` is where the timeline begins in the scroller's coordinates when nothing is pinned.
+  const base = pane.pinned ? 0 : leftW;
+  const timelineView = () => Math.max(1, (scroller.clientWidth || hostW || 800) - (pane.pinned ? leftW : 0));
+  const disposers = [];
+  const win = host.ownerDocument.defaultView ?? window;
+  const doc = host.ownerDocument;
+  const report = () => ctx.onScroll?.(scroller.scrollLeft, scroller.scrollTop, infoX);
+
+  // Horizontal scrollbars of our own: always visible when there is something to scroll (overlay scrollbars and
+  // theme colours can hide the native ones), right under the last row, one per pane.
+  const hbar = html("div", `epq-hbar${ctx.alwaysHBar === false ? " is-autohide" : ""}`, host);
+  const makeTrack = (cls, get, set) => {
+    const track = html("div", `epq-htrack ${cls}`, hbar);
+    const thumb = html("div", "epq-hthumb", track);
+    let geo = null;
+    const update = () => {
+      const g = get();
+      geo = g.track > 0 ? thumbGeometry(g.track, g.view, g.content, g.pos) : null;
+      track.style.left = `${g.left}px`;
+      track.style.width = `${Math.max(0, g.track)}px`;
+      track.classList.toggle("is-idle", !geo);
+      if (geo) { thumb.style.width = `${geo.size}px`; thumb.style.transform = `translateX(${geo.offset}px)`; }
+      return !!geo;
+    };
+    thumb.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !geo) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x0 = e.clientX;
+      const o0 = geo.offset;
+      const g0 = { ...geo, track: get().track };
+      thumb.classList.add("is-dragging");
+      doc.body.classList.add("epq-hscrolling");
+      const move = (ev) => set(posFromThumb(o0 + ev.clientX - x0, g0.track, g0.size, g0.max));
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        thumb.classList.remove("is-dragging");
+        doc.body.classList.remove("epq-hscrolling");
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+    // A click on the track pages towards the click.
+    track.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !geo || e.target === thumb) return;
+      e.preventDefault();
+      const r = track.getBoundingClientRect();
+      const g = get();
+      const dir = e.clientX - r.left < geo.offset ? -1 : 1;
+      set(g.pos + dir * g.view * 0.9);
+    });
+    return { track, update };
+  };
+  const setInfo = (v) => {
+    const nx = clampScroll(v, infoMax);
+    if (nx === infoX) return;
+    infoX = nx;
+    inner.style.setProperty("--epq-info-x", `${infoX}px`);
+    info?.update();
+    report();
+  };
+  const vbarW = () => Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+  const info = pane.pinned && infoMax > 0
+    ? makeTrack("is-info", () => ({ left: nameW, track: infoW, view: infoW, content: detailW, pos: infoX }), setInfo)
+    : null;
+  const time = makeTrack("is-time", () => {
+    const left = pane.pinned ? leftW : 0;
+    return { left, track: scroller.clientWidth - left, view: scroller.clientWidth - left, content: scroller.scrollWidth - left, pos: scroller.scrollLeft };
+  }, (v) => { scroller.scrollLeft = v; });
+  const syncBars = () => {
+    const a = info ? info.update() : false;
+    const b = time.update();
+    hbar.style.paddingRight = `${vbarW()}px`;
+    hbar.classList.toggle("is-empty", !a && !b);
+  };
+
+  // Drag the border between the information pane and the timeline to widen or narrow the pane.
+  let split = null;
+  if (pane.pinned && detailW > 0 && ctx.onInfoResize) {
+    split = html("div", "epq-split", host);
+    split.title = tr("tip.split");
+    split.addEventListener("dblclick", (e) => { e.preventDefault(); ctx.onInfoResize(null, true); });
+    split.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x0 = e.clientX;
+      let last = infoW;
+      let frame = 0;
+      let moved = false;
+      split.classList.add("is-dragging");
+      doc.body.classList.add("epq-resizing");
+      const move = (ev) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+        moved = true;
+        last = Math.max(0, Math.round(infoW + ev.clientX - x0));
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; ctx.onInfoResize(last, false); });
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        doc.body.classList.remove("epq-resizing");
+        split?.classList.remove("is-dragging");
+        cancelAnimationFrame(frame);
+        if (moved) ctx.onInfoResize(last, true);
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+  }
+  const placeSplit = () => {
+    if (!split) return;
+    split.style.left = `${leftW - 3}px`;
+    split.style.height = `${scroller.clientHeight}px`;
+  };
+
+  // Wheel: a sideways wheel (touchpad swipe, Shift+wheel) moves the timeline, or the information pane when the
+  // pointer is over it. A plain wheel is left to the browser: it scrolls the rows, then the note.
+  scroller.addEventListener("wheel", (e) => {
+    const d = wheelDelta(e, { shiftWheel: ctx.shiftWheel !== false });
+    if (!isSideways(d)) return;
+    if (info && e.target.closest?.(".epq-dhw, .epq-dcw")) {
+      e.preventDefault();
+      setInfo(infoX + d.dx);
+      return;
+    }
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    if (max <= 0) return;
+    e.preventDefault();
+    scroller.scrollLeft = clampScroll(scroller.scrollLeft + d.dx, max);
+  }, { passive: false });
+
+  // Drag the empty timeline (or its header) to pan, like a CAD view. Bars keep their own drag (move, resize), and
+  // a press that doesn't move stays a click.
+  if (ctx.pan !== false) {
+    scroller.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      // empty timeline = the row hit areas (they select on click) but not bars, tags or handles
+      if (!t.closest?.(".epq-bsvg, .epq-ch") || t.closest("[data-task]:not(.epq-rowhit), .epq-resize, button, input")) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      const l0 = scroller.scrollLeft, t0 = scroller.scrollTop;
+      const vertical = scroller.scrollHeight > scroller.clientHeight + 1;
+      let active = false;
+      const move = (ev) => {
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (!active) {
+          if (Math.hypot(dx, dy) < 4) return;
+          active = true;
+          doc.body.classList.add("epq-panning");
+          scroller.classList.add("is-panning");
+        }
+        ev.preventDefault();
+        scroller.scrollLeft = l0 - dx;
+        if (vertical && e.pointerType !== "touch") scroller.scrollTop = t0 - dy;
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        doc.body.classList.remove("epq-panning");
+        scroller.classList.remove("is-panning");
+        if (!active) return;
+        // the click that ends a pan selects nothing
+        const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        scroller.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => scroller.removeEventListener("click", swallow, { capture: true }), 0);
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+  }
+
+  // Where to start: as it was; else around a given moment (a new scale keeps the same dates in view); else today
+  // in the middle (the hour scale: the first task, when "now" is on another day).
   const apply = () => {
-    if (keep) { scroller.scrollLeft = keep.left; scroller.scrollTop = keep.top; return; }
-    const view = scroller.clientWidth || host.clientWidth || 800;
-    // Bring today to the middle of the timeline. Snap so the timeline starts flush against the name column (no
-    // half-hidden detail column); scroll left to see the detail columns.
-    const want = detailW + axis.todayX - (view - nameW) * 0.5;
-    scroller.scrollLeft = want < detailW / 2 ? 0 : Math.max(detailW, want);
-    scroller.scrollTop = keepTop;
+    if (keep) {
+      scroller.scrollLeft = keep.left;
+      scroller.scrollTop = keep.top;
+    } else {
+      const view = timelineView();
+      let want;
+      if (ctx.centerTime != null) want = axis.x(ctx.centerTime) - view / 2;
+      else if (hour && !axis.nowInside && bars.length) want = Math.min(...bars.map((b) => b.x)) - 40;
+      else want = axis.todayX - view * 0.5;
+      want += base;
+      scroller.scrollLeft = !pane.pinned && want < leftW / 2 ? 0 : Math.max(0, want);
+      scroller.scrollTop = keepTop;
+    }
+    syncBars();
+    placeSplit();
   };
   apply();
-  requestAnimationFrame(apply);
-  if (ctx.onScroll) {
-    let frame = 0;
-    scroller.addEventListener("scroll", () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => { frame = 0; ctx.onScroll(scroller.scrollLeft, scroller.scrollTop); });
-    }, { passive: true });
+  const raf = requestAnimationFrame(apply);
+  disposers.push(() => cancelAnimationFrame(raf));
+  let frame = 0;
+  scroller.addEventListener("scroll", () => {
+    time.update();
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; report(); });
+  }, { passive: true });
+  disposers.push(() => cancelAnimationFrame(frame));
+
+  // The note got wider or narrower (window, sidebar, full screen): the panes may need new widths.
+  if (win.ResizeObserver) {
+    let lastW = hostW;
+    const ro = new win.ResizeObserver(() => {
+      syncBars();
+      placeSplit();
+      const w = host.clientWidth;
+      if (Math.abs(w - lastW) > 1) { lastW = w; ctx.onWidthChange?.(w); }
+    });
+    ro.observe(host);
+    ro.observe(scroller);
+    disposers.push(() => ro.disconnect());
   }
-  return { scroller, axis, detailW, nameW, rowH: ROW };
+  host.__epqDispose = () => { for (const f of disposers.splice(0)) f(); host.__epqDispose = null; };
+  return { scroller, axis, detailW: infoW, fullDetailW: detailW, nameW, leftW, rowH: ROW, pinned: pane.pinned, hostW, timelineView, infoX: () => infoX, dispose: host.__epqDispose };
 }

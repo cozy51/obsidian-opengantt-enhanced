@@ -11,7 +11,7 @@
 import { isRangeList, readTags } from "./model.js";
 
 const KNOWN_ROW = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag"]);
-const OPT_ORDER = ["title", "scale", "mode", "height", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns"];
+const OPT_ORDER = ["title", "scale", "mode", "height", "maxHeight", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns", "timeStep", "snap", "workingHours"];
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const plain = (v) => {
@@ -77,6 +77,8 @@ function needsQuotes(s, { flow = false, dates = false } = {}) {
   if (flow && /[,[\]{}]/.test(s)) return true;
   if (WORDS.test(s) || NUMERIC.test(s)) return true;
   if (!dates && DATE_LIKE.test(s)) return true;
+  if (dates && /\d:\d/.test(s)) return true;
+  if (/^\d{1,2}:\d{2}$/.test(s)) return true; // "08:30": YAML 1.1 readers would take it for a number (base 60) // "2026-12-21 08:30": quoted, so no reader takes the time for anything else
   return false;
 }
 const q = (s) => JSON.stringify(s);

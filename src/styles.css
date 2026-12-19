@@ -118,7 +118,7 @@
 .epq-gantt-legend .sw-today { width: 2px; height: 12px; border-radius: 0; background: var(--tsg-today-line-color); }
 .epq-gantt-legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
 
-.epq-gantt-host { position: relative; width: 100%; min-height: 200px; }
+.epq-gantt-host { position: relative; width: 100%; }
 
 .epq-gantt-error {
   padding: 10px 12px;
@@ -142,26 +142,66 @@
   flex: 1 1 auto;
   min-height: 0;
   height: auto !important;
+  display: flex;
+  flex-direction: column;
 }
+/* full screen: the rows take what the window leaves, the scrollbar strip stays right under them */
+.epq-gantt-block:fullscreen .epq-chart,
+.epq-gantt-block.is-expanded .epq-chart { flex: 0 1 auto; min-height: 0; max-height: none !important; }
+.epq-gantt-block:fullscreen .epq-hbar,
+.epq-gantt-block.is-expanded .epq-hbar { flex: none; }
 
 /* Chart ------------------------------------------------------------------------------ */
 .epq-gantt-host { overflow: hidden; }
-.epq-chart { position: absolute; inset: 0; overflow: auto; background: var(--tsg-background-color); color: var(--tsg-foreground-color); font-family: var(--tsg-font-family); font-size: 13px; }
-.epq-inner { position: relative; min-height: 100%; }
+/* Enhanced: the chart is as tall as its rows (up to a maximum, see viewport.js), scrolls up and down natively and
+   sideways by script, with its own horizontal scrollbars (.epq-hbar) right under the last row. */
+.epq-chart { position: relative; overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: contain; background: var(--tsg-background-color); color: var(--tsg-foreground-color); font-family: var(--tsg-font-family); font-size: 13px; }
+.epq-inner { position: relative; }
 
-/* Scrollbars blend into the theme background: a faint thumb on a transparent track, firmer on hover. */
-.epq-chart { scrollbar-width: thin; scrollbar-color: var(--tsg-scrollbar-thumb-color) var(--tsg-scrollbar-track-color); }
+/* Scrollbar colours: a thumb that is visible on every theme (light, dark, Minimal...), firmer on hover. */
+.epq-gantt-block {
+  --oge-scroll-thumb: color-mix(in srgb, var(--og-fg, currentColor) 32%, transparent);
+  --oge-scroll-thumb-hover: color-mix(in srgb, var(--og-fg, currentColor) 52%, transparent);
+  --oge-scroll-track: color-mix(in srgb, var(--og-fg, currentColor) 7%, transparent);
+  --oge-split-color: var(--tsg-separator-color);
+}
+.epq-chart { scrollbar-width: thin; scrollbar-color: var(--oge-scroll-thumb) transparent; }
 .epq-chart::-webkit-scrollbar { width: 10px; height: 10px; }
 .epq-chart::-webkit-scrollbar-track { background: transparent; }
-.epq-chart::-webkit-scrollbar-thumb { background: var(--og-surface); background-clip: content-box; border: 2px solid transparent; border-radius: 6px; }
-.epq-chart:hover::-webkit-scrollbar-thumb { background: var(--og-surface-2); background-clip: content-box; }
-.epq-chart::-webkit-scrollbar-thumb:hover { background: var(--og-line); background-clip: content-box; }
+.epq-chart::-webkit-scrollbar-thumb { background: var(--oge-scroll-thumb); background-clip: content-box; border: 2px solid transparent; border-radius: 6px; }
+.epq-chart::-webkit-scrollbar-thumb:hover { background: var(--oge-scroll-thumb-hover); background-clip: content-box; }
 .epq-chart::-webkit-scrollbar-corner { background: transparent; }
+
+.epq-hbar { position: relative; box-sizing: border-box; height: 14px; background: var(--tsg-background-color); border-top: 1px solid var(--tsg-separator-color); user-select: none; -webkit-user-select: none; }
+.epq-hbar.is-empty { display: none; }
+.epq-htrack { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; background: var(--oge-scroll-track); cursor: pointer; touch-action: none; }
+.epq-htrack.is-idle { visibility: hidden; }
+.epq-hthumb { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; background: var(--oge-scroll-thumb); cursor: grab; transition: background-color .12s; }
+.epq-hthumb:hover, .epq-hthumb.is-dragging { background: var(--oge-scroll-thumb-hover); }
+.epq-hthumb.is-dragging { cursor: grabbing; }
+.epq-hbar.is-autohide .epq-htrack { opacity: 0; transition: opacity .15s; }
+.epq-gantt-block:hover .epq-hbar.is-autohide .epq-htrack, .epq-hbar.is-autohide .epq-htrack:has(.is-dragging) { opacity: 1; }
+
+/* the border between the information pane and the timeline */
+.epq-split { position: absolute; top: 0; z-index: 8; width: 7px; cursor: col-resize; touch-action: none; }
+.epq-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--oge-split-color); }
+.epq-split:hover::after, .epq-split.is-dragging::after { left: 2px; width: 3px; background: var(--interactive-accent, var(--og-accent)); }
+
+/* pan: drag the empty timeline */
+.epq-chart.is-pannable .epq-bsvg, .epq-chart.is-pannable .epq-hsvg { cursor: grab; touch-action: pan-y; }
+.epq-chart.is-panning .epq-bsvg, .epq-chart.is-panning .epq-hsvg, body.epq-panning, body.epq-panning * { cursor: grabbing !important; }
+body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: none; }
 
 .epq-head { display: flex; position: sticky; top: 0; z-index: 6; background: var(--tsg-header-color); border-bottom: 1px solid var(--tsg-border-color); }
 .epq-hcell { position: relative; box-sizing: border-box; flex: 0 0 auto; display: flex; align-items: center; padding: 0 10px; font-weight: 600; color: var(--og-fg); border-right: 1px solid var(--tsg-separator-color); white-space: nowrap; }
 .epq-nh { position: sticky; left: 0; z-index: 7; background: var(--tsg-header-color); }
-.epq-dh { display: flex; flex: 0 0 auto; }
+.epq-dh { display: flex; flex: 0 0 auto; transform: translateX(calc(-1 * var(--epq-info-x, 0px))); }
+/* the information pane: pinned beside the names, its columns slide inside it */
+.epq-dhw, .epq-dcw { display: flex; flex: 0 0 auto; overflow: hidden; }
+.epq-dhw { background: var(--tsg-header-color); }
+.epq-chart.is-pinned .epq-dhw { position: sticky; left: var(--epq-name-w, 0px); z-index: 7; }
+.epq-chart.is-pinned .epq-dcw { position: sticky; left: var(--epq-name-w, 0px); z-index: 4; background: var(--tsg-background-color); }
+.epq-chart:not(.is-pinned) .epq-nh, .epq-chart:not(.is-pinned) .epq-nc { position: relative; left: auto; }
 .epq-ch { flex: 0 0 auto; }
 .epq-hsvg { display: block; }
 .epq-hline { stroke: var(--tsg-separator-color); stroke-width: 1; }
@@ -171,12 +211,12 @@
 
 .epq-body { position: relative; }
 .epq-row { position: absolute; left: 0; display: flex; box-sizing: border-box; border-bottom: 1px solid var(--tsg-separator-color); width: 100%; }
-.epq-row:hover .epq-nc, .epq-row:hover .epq-dc { background: linear-gradient(var(--tsg-selection-color), var(--tsg-selection-color)), var(--tsg-background-color); }
+.epq-row:hover .epq-nc, .epq-row:hover .epq-dc, .epq-row:hover .epq-dcw { background: linear-gradient(var(--tsg-selection-color), var(--tsg-selection-color)), var(--tsg-background-color); }
 .epq-nc { position: sticky; left: 0; z-index: 4; flex: 0 0 auto; box-sizing: border-box; display: flex; align-items: center; background: var(--tsg-background-color); border-right: 1px solid var(--tsg-separator-color); overflow: hidden; white-space: nowrap; }
 .epq-nc.has-children { cursor: pointer; }
 .epq-chev { flex: 0 0 18px; width: 18px; }
 .epq-nname { overflow: hidden; text-overflow: ellipsis; }
-.epq-dc { display: flex; flex: 0 0 auto; background: var(--tsg-background-color); }
+.epq-dc { display: flex; flex: 0 0 auto; background: var(--tsg-background-color); transform: translateX(calc(-1 * var(--epq-info-x, 0px))); }
 .epq-cell { box-sizing: border-box; flex: 0 0 auto; padding: 0 10px; display: flex; align-items: center; color: var(--og-fg-3); border-right: 1px solid var(--tsg-separator-color); white-space: nowrap; }
 .epq-ct { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
@@ -203,7 +243,7 @@
 
 /* Hover tooltip */
 .epq-gantt-tooltip {
-  position: absolute;
+  position: fixed;
   z-index: 60;
   display: none;
   max-width: 300px;
@@ -314,9 +354,13 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
 .epq-gantt-tip-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 5px; border: 1px solid var(--og-line); border-radius: 10px; font-size: 11px; color: var(--og-fg-2); }
 .epq-gantt-tip-tag svg { width: 11px; height: 11px; flex: none; }
 .epq-gantt-popover { resize: both; overflow: auto; min-width: 220px; min-height: 120px; max-width: calc(100% - 16px); }
-.epq-gantt-resizer { position: absolute; left: 0; right: 0; bottom: 0; height: 9px; cursor: ns-resize; z-index: 6; touch-action: none; background: linear-gradient(transparent, color-mix(in srgb, var(--og-line) 55%, transparent)); opacity: 0; transition: opacity .12s; }
-.epq-gantt-block:hover .epq-gantt-resizer, .epq-gantt-resizer.is-dragging { opacity: 1; }
-.epq-gantt-resizer::after { content: ""; position: absolute; left: 50%; top: 3px; width: 36px; height: 3px; margin-left: -18px; border-radius: 2px; background: var(--og-muted); }
+/* Enhanced: the bottom edge is a thin strip of its own under the scrollbar (it used to lie over the chart's bottom,
+   where the horizontal scrollbar now is). */
+.epq-gantt-resizer { position: relative; height: 6px; cursor: ns-resize; touch-action: none; background: transparent; transition: background-color .12s; }
+.epq-gantt-block:hover .epq-gantt-resizer, .epq-gantt-resizer.is-dragging { background: color-mix(in srgb, var(--og-line) 35%, transparent); }
+.epq-gantt-resizer::after { content: ""; position: absolute; left: 50%; top: 1.5px; width: 36px; height: 3px; margin-left: -18px; border-radius: 2px; background: var(--og-muted); opacity: 0; transition: opacity .12s; }
+.epq-gantt-block:hover .epq-gantt-resizer::after, .epq-gantt-resizer.is-dragging::after { opacity: 1; }
+.epq-gantt-block.is-expanded .epq-gantt-resizer, .epq-gantt-block:fullscreen .epq-gantt-resizer { display: none; }
 .epq-gantt-filter { display: flex; gap: 4px; align-items: center; }
 .epq-gantt-toolbar input[type="search"], .epq-gantt-toolbar select { height: auto; padding: 3px 7px; border: 1px solid var(--og-line); border-radius: 4px; background: var(--og-bg); color: var(--og-fg-2); font-size: 11px; box-shadow: none; }
 .epq-gantt-toolbar input[type="search"] { width: 120px; }
@@ -416,6 +460,8 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
 .epq-vis-range { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
 .epq-vis-range input[type="date"], .epq-vis-range input[type="text"] { flex: 1 1 118px; width: auto; min-width: 118px; }
 .epq-vis-range select { flex: 0 0 auto; width: auto; max-width: 112px; }
+.epq-vis input.epq-vis-time { flex: 0 0 92px; width: 92px; min-width: 0; }
+.epq-vis-clocks { display: inline-flex; gap: 4px; align-items: center; }
 .epq-vis-colorrow, .epq-vis-marker, .epq-vis-extra { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 .epq-vis-marker input[type="date"] { width: 150px; flex: none; }
 .epq-vis-extra-k { max-width: 40%; }
@@ -448,6 +494,10 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
   --oge-sun-fg: #ef5350;
   --oge-selected-bg: color-mix(in srgb, var(--og-accent) 16%, transparent);
   --oge-drop-color: var(--og-accent);
+  --oge-off-bg: color-mix(in srgb, var(--og-fg, #888) 7%, transparent);
+  --oge-break-bg: color-mix(in srgb, #f59e0b 10%, transparent);
+  --oge-daysep-color: color-mix(in srgb, var(--og-fg, #888) 45%, transparent);
+  --oge-seam-color: var(--og-accent);
 }
 }
 
@@ -468,9 +518,35 @@ text.epq-holiday-text.epq-day-company { fill: color-mix(in srgb, var(--oge-sun-f
 .epq-gantt-legend .sw-day.epq-day-sunday { background: var(--oge-sun-bg); }
 .epq-gantt-legend .sw-day.epq-day-company { background: var(--oge-company-bg); }
 
+/* Hour scale: non-working time, day separators, seams where hidden time was cut out, squeezed bars */
+.epq-off { pointer-events: none; }
+.epq-off-night { fill: var(--oge-off-bg); }
+.epq-off-break { fill: var(--oge-break-bg); }
+.epq-grid.is-minor { stroke-opacity: 0.18; }
+.epq-hline.is-minor { stroke-opacity: 0.5; }
+.epq-daysep, .epq-hline.epq-hdaysep { stroke: var(--oge-daysep-color); stroke-width: 1.5; stroke-opacity: 1; pointer-events: none; }
+.epq-seam line { stroke: var(--oge-seam-color); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 3 3; }
+.epq-seam-day line { stroke-opacity: .6; }
+.epq-seam-hit { fill: transparent; }
+.epq-bar.is-squeezed { stroke: var(--oge-seam-color); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.epq-gantt-legend .sw-off { width: 14px; height: 12px; border: 1px solid var(--og-line); border-radius: 2px; background: var(--oge-off-bg); }
+.epq-gantt-legend .sw-break { width: 14px; height: 12px; border: 1px solid var(--og-line); border-radius: 2px; background: var(--oge-break-bg); }
+.epq-gantt-legend .sw-squeezed { width: 18px; height: 10px; border: 1.5px dashed var(--oge-seam-color); border-radius: 3px; background: var(--tsg-chart-bar-color-1); }
+
+/* Hour scale settings panel */
+.epq-gantt-popover.is-layout .epq-qe-label { min-width: 92px; }
+.epq-gantt-popover.is-layout input[type="number"] { width: 90px; }
+.epq-gantt-popover.is-time { width: 330px; }
+.epq-gantt-popover.is-time .epq-qe-label { min-width: 92px; }
+.epq-time-note { font-size: 11px; color: var(--og-fg-2); margin: 6px 2px 2px; max-width: 280px; }
+.epq-qe-dur { display: flex; gap: 6px; align-items: center; }
+.epq-qe-dur input { width: 80px; }
+.epq-qe-durinfo { font-size: 11px; color: var(--og-fg-2); }
+.epq-tb-btn.epq-time-btn.is-hidden { display: none; }
+
 /* Selection */
 .epq-rowsel { fill: var(--oge-selected-bg); pointer-events: none; }
-.epq-row.is-selected .epq-nc, .epq-row.is-selected .epq-dc { background: linear-gradient(var(--oge-selected-bg), var(--oge-selected-bg)), var(--tsg-background-color); }
+.epq-row.is-selected .epq-nc, .epq-row.is-selected .epq-dc, .epq-row.is-selected .epq-dcw { background: linear-gradient(var(--oge-selected-bg), var(--oge-selected-bg)), var(--tsg-background-color); }
 .epq-row.is-selected .epq-nname { font-weight: 600; }
 
 /* Editing on the chart */
@@ -519,7 +595,7 @@ input.epq-rename { flex: 1 1 auto; min-width: 60px; height: calc(100% - 8px); pa
 .epq-gantt-popover .epq-swatch { height: 24px; padding: 0; border: 2px solid transparent; border-radius: 4px; }
 .epq-gantt-popover .epq-swatch.is-active { border-color: var(--og-fg); }
 .epq-gantt-popover .epq-pop-wide { width: 100%; margin-top: 6px; }
-.epq-gantt-popover input[type="text"], .epq-gantt-popover input[type="date"], .epq-gantt-popover input[type="number"], .epq-gantt-popover input[type="search"], .epq-gantt-popover select {
+.epq-gantt-popover input[type="text"], .epq-gantt-popover input[type="date"], .epq-gantt-popover input[type="time"], .epq-gantt-popover input[type="number"], .epq-gantt-popover input[type="search"], .epq-gantt-popover select {
   height: auto; padding: 3px 6px; border: 1px solid var(--og-line); border-radius: 4px; background: var(--og-bg); color: var(--og-fg); font-size: 12px; min-width: 0;
 }
 .epq-gantt-popover input[type="color"] { width: 32px; height: 24px; padding: 1px; border: 1px solid var(--og-line); border-radius: 4px; background: var(--og-bg); }
@@ -527,6 +603,10 @@ input.epq-rename { flex: 1 1 auto; min-width: 60px; height: calc(100% - 8px); pa
 .epq-qe-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .epq-qe-label { flex: 0 0 64px; color: var(--og-fg-3); }
 .epq-qe-row input[type="date"] { flex: 1 1 0; }
+.epq-gantt-popover.is-quick.is-timed { width: 400px; }
+.epq-qe-row input[type="time"] { flex: 0 0 96px; }
+.epq-qe-sub { flex: 0 0 34px; color: var(--og-fg-3); font-size: 11px; text-align: right; }
+.epq-qe-row.is-sub { margin-top: 2px; }
 .epq-qe-name { flex: 1 1 auto; }
 .epq-qe-row input[type="number"] { width: 72px; }
 .epq-qe-note { color: var(--og-muted); font-size: 11px; }
@@ -547,3 +627,4 @@ input.epq-rename { flex: 1 1 auto; min-width: 60px; height: calc(100% - 8px); pa
 @media print {
   .epq-gantt-placeholder { display: none; }
 }
+.epq-gantt-block:not(.is-hour-scale) .epq-lg-hour { display: none; }
