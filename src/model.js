@@ -378,6 +378,14 @@ export function readTimeOptions(doc) {
     const nw = String(doc.nonWorking ?? "").toLowerCase();
     if (NON_WORKING.includes(nw)) out.nonWorking = nw;
   }
+  // Enhanced: free time for meetings. `freeTime: 60m` (the shortest slot to show), `true` (30 minutes) or `false`.
+  const ft = doc.freeTime ?? doc.free;
+  if (ft === true) out.free = 30;
+  else if (ft === false || /^(off|none|false|no)$/i.test(String(ft ?? "").trim())) out.free = 0;
+  else if (ft != null) {
+    const m = readMinutes(ft);
+    if (m && m >= 5 && m <= 1440) out.free = m;
+  }
   return out;
 }
 

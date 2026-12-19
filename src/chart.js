@@ -429,6 +429,9 @@ export function drawChart(host, ctx) {
 
   // Hour scale: non-working time in the time row too, so the header reads like the body.
   if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: tier, width: o.w, height: tier, class: `epq-off epq-off-${o.kind}` }, hs);
+  // Free time: a green strip along the bottom of the header (with the slot on hover) over the green body bands.
+  const freeTitle = (f) => `${tr("free.label")} ${tr("free.line", { r: fmtTimeRange(f.a, f.b), d: durationText(f.b - f.a, tr) })}`;
+  if (hour) for (const f of axis.freeSpans ?? []) svg("title", {}, svg("rect", { x: f.x, y: HEAD_H - 5, width: f.w, height: 5, class: "epq-free-mark" }, hs)).textContent = freeTitle(f);
   const hdr = headerShapes(axis, HEAD_H);
   for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: `epq-hline${l.day ? " epq-hdaysep" : ""}${l.minor ? " is-minor" : ""}${l.tick ? " is-tick" : ""}` }, hs);
   for (const t of hdr.texts) {
@@ -547,6 +550,7 @@ export function drawChart(host, ctx) {
     for (const w of weekendSpans(axis, opts)) svg("rect", { x: w.x, y: 0, width: w.w, height: bodyH, class: "epq-weekend" }, bs);
   }
   if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: 0, width: o.w, height: bodyH, class: `epq-off epq-off-${o.kind}` }, bs);
+  if (hour) for (const f of axis.freeSpans ?? []) svg("rect", { x: f.x, y: 0, width: f.w, height: bodyH, class: "epq-free" }, bs);
   for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: b.minor ? "epq-grid is-minor" : "epq-grid" }, bs);
   if (hour) {
     // A clear line between days, and a seam wherever hidden time was cut out of the axis.
@@ -565,6 +569,17 @@ export function drawChart(host, ctx) {
     svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowhit", "data-task": t.id }, bs);
     svg("line", { x1: 0, x2: axis.width, y1: y + ROW, y2: y + ROW, class: "epq-grid" }, bs);
   });
+  // Free time: "Free" and its length at the top of each green band, where it fits (no task is in a free slot).
+  if (hour) {
+    for (const f of axis.freeSpans ?? []) {
+      const d = durationText(f.b - f.a, tr);
+      const textW = (x) => [...x].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 11 : 6.5), 0);
+      if (f.w < Math.max(textW(tr("free.label")), textW(d)) + 8 || bodyH < 30) continue;
+      const g = svg("g", { class: "epq-free-label" }, bs);
+      svg("text", { x: f.x + f.w / 2, y: 12, "text-anchor": "middle" }, g).textContent = tr("free.label");
+      svg("text", { x: f.x + f.w / 2, y: 25, "text-anchor": "middle" }, g).textContent = d;
+    }
+  }
   // Holiday names, running down from the top of the day columns (day scale only).
   if (ctx.holidayNames && scale === "day") {
     for (const d of days) {

@@ -323,7 +323,7 @@ await test("commands insert a sample / empty chart at the cursor and it renders"
     await p.app.vault.process(null, () => lines.join("\n"));
     return { names, afterSample, sampleCursor, text: lines.join("\n") };
   });
-  assert.deepEqual(r.names, ["ガントチャートのサンプルを挿入", "空のガントチャートを挿入", "1日の作業スケジュールを挿入", "3日間の作業スケジュールを挿入", "サンプルのガントチャートで新規ノートを作成"]);
+  assert.deepEqual(r.names, ["ガントチャートのサンプルを挿入", "空のガントチャートを挿入", "1日の作業スケジュールを挿入", "3日間の作業スケジュールを挿入", "打ち合わせの日程調整（空き時間の確認）を挿入", "サンプルのガントチャートで新規ノートを作成"]);
   assert.ok(r.afterSample.includes("Some text before.\n\n```gantt\ntitle: プロジェクト計画（サンプル）"), r.afterSample);
   assert.ok(r.afterSample.includes("    label: リリース\n```\n\n\n```gantt\ntitle: Release"), "sample ends before the next block");
   assert.equal(r.afterSample.split("\n")[r.sampleCursor.line], "", "cursor after the block");
@@ -1043,6 +1043,61 @@ await test("a one-row chart still shows the whole quick-edit popover and tooltip
   await page.keyboard.press("Escape");
   await settle(page);
   assert.ok((await page.locator(".epq-gantt-block").boundingBox()).height < pop.height, "the block shrinks back");
+  await page.close();
+});
+
+await test("free time: the meeting template shows when everyone is free; the clock popover changes the shortest slot; the list copies", async () => {
+  const page = await open({ lang: "ja" });
+  await page.evaluate(async () => {
+    const p = window.__plugin;
+    let lines = window.__note.split("\n");
+    let cursor = { line: lines.length - 1, ch: lines.at(-1).length };
+    const editor = { getCursor: () => cursor, getLine: (n) => lines[n], setCursor: (c) => { cursor = c; }, replaceRange(text, at) { const l = lines[at.line]; lines.splice(at.line, 1, ...(l.slice(0, at.ch) + text + l.slice(at.ch)).split("\n")); } };
+    p.commands["insert-meeting-finder"].editorCallback(editor);
+    await p.app.vault.process(null, () => lines.join("\n"));
+  });
+  await page.waitForFunction(() => document.querySelectorAll(".epq-gantt-block.is-hour-scale").length === 1);
+  const text = await note(page);
+  assert.ok(text.includes("freeTime: 60m") && text.includes("打ち合わせの日程調整"));
+  const counts = () => page.evaluate(() => {
+    const b = [...window.__plugin.blocks].find((x) => x.state.scale === "hour");
+    return { bands: b.hostEl.querySelectorAll("rect.epq-free").length, marks: b.hostEl.querySelectorAll("rect.epq-free-mark").length, axis: b.lastDraw.axis.freeSpans.length, free: b.timeConfig().free };
+  });
+  const c60 = await counts();
+  assert.equal(c60.free, 60);
+  assert.ok(c60.axis >= 1 && c60.bands === c60.axis && c60.marks === c60.axis, JSON.stringify(c60));
+  const title = await page.locator("rect.epq-free-mark title").first().textContent();
+  assert.match(title, /^空き \d+\/\d+.* – \d+:\d+（\d+時間/);
+  assert.ok(await page.locator(".epq-free-label").count() >= 1, "slot length written in the band");
+  // the list for a message
+  const list = await page.evaluate(() => [...window.__plugin.blocks].find((x) => x.state.scale === "hour").freeSlotsText());
+  assert.equal(list.count, c60.axis);
+  assert.match(list.text.split("\n")[0], /^空き時間（1時間以上）$/);
+  assert.equal(list.text.split("\n").length, list.count + 1);
+  // clock popover: 30 minutes or more shows more slots, "don't show" none; the YAML is not touched
+  await page.evaluate(() => [...window.__plugin.blocks].find((x) => x.state.scale === "hour").openTimeSettings());
+  await page.waitForSelector(".epq-gantt-popover.is-time");
+  const freeSel = page.locator('.epq-gantt-popover.is-time select[aria-label="空き時間"]');
+  assert.equal(await freeSel.inputValue(), "60");
+  assert.ok(await page.locator(".epq-gantt-popover.is-time button", { hasText: "空き時間をコピー" }).count());
+  await freeSel.selectOption("30");
+  await settle(page);
+  const c30 = await counts();
+  assert.ok(c30.free === 30 && c30.axis > c60.axis, JSON.stringify(c30));
+  await page.locator('.epq-gantt-popover.is-time select[aria-label="空き時間"]').selectOption("0");
+  await settle(page);
+  assert.deepEqual(await counts(), { bands: 0, marks: 0, axis: 0, free: 0 });
+  assert.equal(await page.locator(".epq-gantt-popover.is-time button", { hasText: "空き時間をコピー" }).count(), 0);
+  assert.equal(await note(page), text, "only this chart's view changed");
+  // a new busy time takes its slot away
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => [...window.__plugin.blocks].find((x) => x.state.scale === "hour").setTimeOption({ free: 60 }));
+  await settle(page);
+  const firstFree = await page.evaluate(() => { const b = [...window.__plugin.blocks].find((x) => x.state.scale === "hour"); const f = b.lastDraw.axis.freeSpans[0]; return new Date(f.a).toISOString().slice(0, 16).replace("T", " "); });
+  await page.evaluate(async (at) => {
+    await window.__plugin.app.vault.process(null, (s) => s.replace("    plan:\n", `    plan:\n      - ["${at}", 1h]\n`));
+  }, firstFree);
+  await page.waitForFunction((n) => { const b = [...window.__plugin.blocks].find((x) => x.state.scale === "hour"); return b?.lastDraw?.axis?.freeSpans?.length === n - 1; }, c60.axis);
   await page.close();
 });
 

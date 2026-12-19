@@ -255,6 +255,7 @@ export function renderSvg(model, o = {}) {
   if (hour) {
     // non-working hours (shaded), breaks, and the minor ticks drawn fainter
     for (const s of axis.offSpans) out.push(`<rect x="${n(s.x)}" y="0" width="${n(s.w)}" height="${n(bodyH)}" fill="${s.kind === "break" ? "#f59e0b" : T.fg}" fill-opacity="${s.kind === "break" ? 0.1 : 0.06}"/>`);
+    for (const f of axis.freeSpans ?? []) out.push(`<rect x="${n(f.x)}" y="0" width="${n(f.w)}" height="${n(bodyH)}" fill="#16a34a" fill-opacity=".14"/>`);
     for (const b of thin ? [] : axis.bottom) out.push(line(b.to, 0, b.to, bodyH, b.minor ? ` stroke-opacity="${T.lineAlpha / 2.5}"` : dim));
     for (const d of axis.top) if (d.from > 0) out.push(line(d.from, 0, d.from, bodyH, ' stroke-width="1.5"'));
     for (const sm of axis.seams) out.push(`<line x1="${n(sm.x)}" y1="0" x2="${n(sm.x)}" y2="${n(bodyH)}" stroke="${T.accent}" stroke-opacity=".55" stroke-dasharray="3 3"/>`);
