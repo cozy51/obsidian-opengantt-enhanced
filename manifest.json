@@ -1,7 +1,7 @@
 {
   "id": "opengantt-enhanced",
   "name": "OpenGantt Enhanced",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.4.0",
   "description": "Gantt charts from YAML in your notes, with GUI editing (drag bars, rename, reorder), Japanese UI and holidays, and Obsidian theme support. A fork of OpenGantt.",
   "author": "cozy51",

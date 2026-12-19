@@ -211,7 +211,7 @@ await test("drag a row to reorder", async () => {
   const page = await open();
   const block = page.locator(".epq-gantt-block").first();
   const grip = block.locator('.epq-row[data-task="r.1"] .epq-rowgrip');
-  await block.locator('.epq-row[data-task="r.1"]').hover();
+  await block.locator('.epq-row[data-task="r.1"]').locator(".epq-nc").hover(); // the row's middle may be the pane border
   const gb = await grip.boundingBox();
   const target = await block.locator('.epq-row[data-task="r.0"]').boundingBox();
   await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
@@ -389,7 +389,11 @@ const HNOTE = [
 ].join("\n");
 const hourBlock = (page) => page.locator(".epq-gantt-block").first();
 const hourAxis = (page) => page.evaluate(() => { const a = window.__plugin.blocks.values().next().value.lastDraw.axis; return { pph: a.pph, scale: a.scale }; });
+// Scroll the timeline so a bar starts just right of the pinned columns.
+const reveal = (bar) => bar.evaluate((el) => { const sc = el.closest(".epq-chart"); sc.scrollLeft = Math.max(0, Number(el.getAttribute("x")) - 40); });
 async function dragBy(page, bar, dx, where = "middle") {
+  await reveal(bar);
+  await page.waitForTimeout(50);
   const box = await bar.boundingBox();
   assert.ok(box, "bar exists");
   const x = where === "right" ? box.x + box.width - 2 : where === "left" ? box.x + 2 : box.x + box.width / 2;
@@ -488,7 +492,8 @@ await test("hour scale, night and lunch hidden: drag across the day boundary map
 
 await test("hour scale: quick edit with dates and times; duration follows the end", async () => {
   const page = await open({ lang: "ja", note: HNOTE });
-  await hourBlock(page).locator('rect.is-draggable[data-task="r.3"]').first().dblclick();
+  await reveal(hourBlock(page).locator('rect.is-draggable[data-task="r.3"]').first());
+  await hourBlock(page).locator('rect.is-draggable[data-task="r.3"]').first().dblclick({ position: { x: 10, y: 10 } });
   await page.waitForSelector(".epq-gantt-popover.is-quick.is-timed");
   const times = page.locator(".is-quick input[type=time]");
   assert.equal(await times.nth(0).inputValue(), "09:00");
@@ -503,7 +508,8 @@ await test("hour scale: quick edit with dates and times; duration follows the en
   await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-22 09:30", 2h]'));
   // a date-only task opens with empty times and saves as dates
   await settle(page);
-  await hourBlock(page).locator('rect.is-draggable[data-task="r.4"]').first().dblclick();
+  await reveal(hourBlock(page).locator('rect.is-draggable[data-task="r.4"]').first());
+  await hourBlock(page).locator('rect.is-draggable[data-task="r.4"]').first().dblclick({ position: { x: 10, y: 10 } });
   await page.waitForSelector(".epq-gantt-popover.is-quick");
   assert.equal(await page.locator(".is-quick input[type=time]").nth(0).inputValue(), "");
   await page.locator(".is-quick input[type=number]").fill("30");
@@ -580,6 +586,383 @@ await test("commands insert the 1-day and 3-day schedules, which render on the h
   const text = await note(page);
   assert.ok(text.includes("scale: hour") && text.includes("hideNonWorkingHours: true"));
   assert.ok(await page.locator(".epq-gantt-block").nth(3).locator(".epq-seam").count());
+  await page.close();
+});
+
+// ---- Enhanced: scrolling and layout -----------------------------------------------------------------------------------
+// A note with one chart of n tasks; `span` days per task, each starting a day after the last.
+const chartNote = (n, { span = 4, first = "2026-12-01", extra = "" } = {}) => {
+  const d0 = Date.parse(`${first}T00:00:00Z`);
+  const day = (k) => new Date(d0 + k * 86400000).toISOString().slice(0, 10);
+  const rows = n ? Array.from({ length: n }, (_, i) => `  - label: Task ${i}\n    plan: [${day(i)}, ${span}d]`).join("\n") : "  []";
+  return `# Note\n\n\`\`\`gantt\n${extra}rows:\n${rows}\n\`\`\`\n\nAfter.`;
+};
+// Sizes of the first chart: block, scroller, last row, scrollbar strip.
+const geom = (page, n = 0) => page.evaluate((n) => {
+  const block = document.querySelectorAll(".epq-gantt-block")[n];
+  const r = (el) => (el ? el.getBoundingClientRect() : null);
+  const sc = block.querySelector(".epq-chart");
+  const rows = block.querySelectorAll(".epq-row");
+  const bar = block.querySelector(".epq-hbar");
+  return {
+    block: r(block), host: r(block.querySelector(".epq-gantt-host")), scroller: r(sc), last: r(rows[rows.length - 1]), hbar: r(bar),
+    hbarShown: !!bar && getComputedStyle(bar).display !== "none", rows: rows.length,
+    left: sc.scrollLeft, top: sc.scrollTop, maxLeft: sc.scrollWidth - sc.clientWidth, vScroll: sc.scrollHeight > sc.clientHeight + 1,
+    info: parseFloat(block.querySelector(".epq-inner").style.getPropertyValue("--epq-info-x")) || 0,
+  };
+}, n);
+const blockOf = (page, n = 0) => page.evaluate((n) => [...window.__plugin.blocks][n].viewKey(), n);
+
+await test("height follows the rows: 0, 1, 4 and 10 tasks, no blank under the last row", async () => {
+  for (const n of [0, 1, 4, 10]) {
+    // 0 rows: every task filtered away (a chart with no rows at all is an error message, as before)
+    const page = await open({ note: chartNote(n || 2), data: { toolbarMode: "standard" } });
+    if (!n) await page.locator('.epq-gantt-toolbar input[type="search"]').fill("nothing matches");
+    await settle(page);
+    const g = await geom(page);
+    assert.equal(g.rows, n, `${n} rows`);
+    const head = 56, row = 40;
+    assert.ok(Math.abs(g.scroller.height - (head + Math.max(1, n) * row)) <= 2, `${n}: scroller ${g.scroller.height}`);
+    if (n) assert.ok(g.hbar.top - g.last.bottom <= 1, `${n}: scrollbar right under the last row (${g.hbar.top - g.last.bottom})`);
+    assert.ok(g.host.bottom - g.scroller.bottom <= 15, `${n}: nothing but the scrollbar under the rows`);
+    assert.equal(g.vScroll, false);
+    await page.close();
+  }
+  const empty = await open({ note: chartNote(0), noRows: true });
+  assert.equal(await empty.locator(".epq-chart").count(), 0);
+  assert.ok((await empty.locator(".epq-gantt-block").boundingBox()).height < 120, "no rows: just the message");
+  await empty.close();
+});
+
+await test("100 tasks: stops at the maximum height (600 px) and scrolls inside, header stays", async () => {
+  const page = await open({ note: chartNote(100) });
+  await settle(page);
+  let g = await geom(page);
+  assert.ok(Math.abs(g.host.height - 600) <= 2, `host ${g.host.height}`);
+  assert.ok(g.vScroll);
+  assert.ok(g.hbarShown && g.hbar.bottom <= g.host.bottom + 1, "scrollbar at the bottom of the visible area");
+  await page.mouse.move(g.scroller.x + 300, g.scroller.y + 200);
+  await page.mouse.wheel(0, 400);
+  await page.waitForFunction(() => document.querySelector(".epq-chart").scrollTop > 0);
+  const head = await page.locator(".epq-head").boundingBox();
+  g = await geom(page);
+  assert.ok(Math.abs(head.y - g.scroller.y) <= 1, "header stuck to the top");
+  // no limit
+  await page.close();
+  const p2 = await open({ note: chartNote(100), data: { maxHeight: 0 } });
+  const g2 = await geom(p2);
+  assert.ok(g2.host.height > 100 * 40, `unlimited: ${g2.host.height}`);
+  assert.equal(g2.vScroll, false);
+  await p2.close();
+});
+
+await test("height recalculated on add, fold, expand, filter and row height", async () => {
+  const page = await open({ data: { toolbarMode: "standard" } });
+  const h = async () => (await geom(page)).host.height;
+  const h0 = await h();
+  await page.locator('.epq-gantt-block').first().locator('.epq-row[data-task="r.0"] .epq-chev').click();
+  await settle(page);
+  assert.equal(Math.round(h0 - (await h())), 80, "two children folded away");
+  await page.locator('.epq-gantt-block').first().locator('.epq-row[data-task="r.0"] .epq-chev').click();
+  await settle(page);
+  assert.equal(Math.round(await h()), Math.round(h0));
+  await page.locator('.epq-gantt-block').first().locator('.epq-gantt-toolbar input[type="search"]').fill("Build");
+  await settle(page);
+  assert.ok((await h()) < h0, "filtered");
+  await page.locator('.epq-gantt-block').first().locator('.epq-gantt-toolbar input[type="search"]').fill("");
+  await settle(page);
+  await page.locator(".epq-gantt-block").first().locator(".epq-gantt-toolbar button", { hasText: "Add task" }).click();
+  await page.waitForFunction(() => (window.__note.match(/label:/g) || []).length === 6);
+  await settle(page);
+  assert.equal(Math.round((await h()) - h0), 40, "one more row");
+  await page.evaluate(() => { window.__plugin.state.rowHeight = 30; window.__plugin.refreshAll(); });
+  await settle(page);
+  assert.ok((await h()) < h0, "smaller rows, smaller chart");
+  await page.close();
+});
+
+await test("horizontal scrollbar: thumb drag, track click, header and bars stay in step, names pinned", async () => {
+  const page = await open({ note: chartNote(4, { span: 200 }) });
+  await settle(page);
+  let g = await geom(page);
+  assert.ok(g.hbarShown && g.maxLeft > 1000, `long schedule: ${g.maxLeft}`);
+  const thumb = page.locator(".epq-htrack.is-time .epq-hthumb");
+  const tb = await thumb.boundingBox();
+  assert.ok(tb.width >= 32 && tb.height >= 8, "a thumb you can see and grab");
+  const name0 = await page.locator(".epq-nc").first().boundingBox();
+  const l0 = g.left;
+  await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb.x + tb.width / 2 + 120, tb.y + tb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  g = await geom(page);
+  assert.ok(g.left > l0 + 100, `thumb drag scrolled ${l0} -> ${g.left}`);
+  // to the very end: the last task's end is reachable
+  const tb2 = await thumb.boundingBox();
+  await page.mouse.move(tb2.x + 4, tb2.y + tb2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb2.x + 5000, tb2.y + tb2.height / 2, { steps: 3 });
+  await page.mouse.up();
+  g = await geom(page);
+  assert.equal(g.left, g.maxLeft);
+  const lastBar = await page.locator('rect.epq-bar-plan[data-task="r.3"]').boundingBox();
+  assert.ok(lastBar.x + lastBar.width <= g.scroller.x + g.scroller.width, "the last bar's end is in view");
+  // header and body move together, the names don't move
+  const days = await page.evaluate(() => {
+    const sc = document.querySelector(".epq-chart");
+    return [document.querySelector(".epq-hsvg").getBoundingClientRect().left, document.querySelector(".epq-bsvg").getBoundingClientRect().left, sc.scrollLeft];
+  });
+  assert.ok(Math.abs(days[0] - days[1]) < 0.5, "header and timeline aligned");
+  const name1 = await page.locator(".epq-nc").first().boundingBox();
+  assert.equal(name1.x, name0.x);
+  // a click on the track pages back
+  const track = await page.locator(".epq-htrack.is-time").boundingBox();
+  await page.mouse.click(track.x + 10, track.y + track.height / 2);
+  assert.ok((await geom(page)).left < g.left);
+  await page.close();
+});
+
+// Three short tasks and one long one: the timeline is long and mostly empty above the last row.
+const PAN_NOTE = chartNote(3).replace("```\n\nAfter.", "  - label: Long\n    plan: [2026-12-04, 200d]\n```\n\nAfter.");
+await test("Shift+wheel, touchpad swipe and dragging the empty timeline scroll sideways; bars still drag", async () => {
+  const page = await open({ note: PAN_NOTE });
+  await settle(page);
+  let g = await geom(page);
+  const at = { x: g.scroller.x + g.scroller.width - 200, y: g.last.y + 20 };
+  await page.mouse.move(at.x, at.y);
+  const l0 = g.left;
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 300);
+  await page.keyboard.up("Shift");
+  await page.waitForFunction((l0) => document.querySelector(".epq-chart").scrollLeft !== l0, l0);
+  const l1 = (await geom(page)).left;
+  assert.ok(Math.abs(l1 - l0 - 300) < 2, `shift+wheel ${l0} -> ${l1}`);
+  await page.mouse.wheel(-150, 0); // touchpad
+  await page.waitForFunction((l1) => document.querySelector(".epq-chart").scrollLeft !== l1, l1);
+  const l2 = (await geom(page)).left;
+  assert.ok(Math.abs(l2 - (l1 - 150)) < 2, `swipe ${l1} -> ${l2}`);
+  // a plain wheel on a chart that fits its rows scrolls nothing inside it
+  await page.mouse.wheel(0, 200);
+  await settle(page);
+  assert.equal((await geom(page)).left, l2);
+  // drag the empty area above the last task's bar (row 0 at the far right is empty)
+  const empty = { x: g.scroller.x + g.scroller.width - 30, y: g.last.y - 3 * 40 + 20 };
+  assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("[data-task]:not(.epq-rowhit)"), empty), false, "starts on empty timeline");
+  await page.mouse.move(empty.x, empty.y);
+  await page.mouse.down();
+  await page.mouse.move(empty.x - 250, empty.y, { steps: 6 });
+  assert.ok(await page.evaluate(() => document.body.classList.contains("epq-panning")), "grabbing while panning");
+  await page.mouse.up();
+  const l3 = (await geom(page)).left;
+  assert.ok(Math.abs(l3 - (l2 + 250)) < 3, `pan ${l2} -> ${l3}`);
+  assert.equal(await note(page), PAN_NOTE, "panning writes nothing");
+  assert.equal(await page.locator(".epq-row.is-selected").count(), 0, "panning selects nothing");
+  assert.equal(await page.locator(".epq-chart.is-pannable .epq-bsvg").evaluate((el) => getComputedStyle(el).cursor), "grab");
+  // a bar still moves its task, not the view
+  const bar = page.locator('rect.is-draggable[data-task="r.0"]');
+  await bar.evaluate((el) => { el.closest(".epq-chart").scrollLeft = Math.max(0, Number(el.getAttribute("x")) - 40); });
+  const bb = await bar.boundingBox();
+  const lx = (await geom(page)).left;
+  await page.mouse.move(bb.x + 60, bb.y + bb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bb.x + 70, bb.y + bb.height / 2, { steps: 2 });
+  await page.mouse.move(bb.x + 60 + 28 * 3 + 3, bb.y + bb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__note.includes("plan: [2026-12-04, 4d]") && !window.__note.includes("plan: [2026-12-01, 4d]"));
+  assert.ok(Math.abs((await geom(page)).left - lx) < 2, "the view stayed");
+  await page.close();
+});
+
+await test("no horizontal scrollbar when everything fits", async () => {
+  const page = await open({ note: chartNote(2, { span: 2, first: "2026-12-17", extra: "padding: 1\n" }) });
+  await settle(page);
+  const g = await geom(page);
+  assert.equal(g.maxLeft, 0);
+  assert.equal(g.hbarShown, false);
+  await page.close();
+});
+
+await test("information columns: own pane and scrollbar, draggable border, saved per chart", async () => {
+  const page = await open({ data: { toolbarMode: "standard" } });
+  await settle(page);
+  const key = await blockOf(page, 0);
+  const lastDraw = () => page.evaluate(() => { const d = [...window.__plugin.blocks][0].lastDraw; return { info: d.detailW, full: d.fullDetailW, view: d.timelineView() }; });
+  let d = await lastDraw();
+  assert.ok(d.view >= 590, `timeline keeps half the width: ${d.view}`);
+  // narrow the pane by dragging its border
+  const split = await page.locator(".epq-gantt-block").first().locator(".epq-split").boundingBox();
+  await page.mouse.move(split.x + 3, split.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(split.x - 120, split.y + 30, { steps: 6 });
+  await page.mouse.up();
+  await settle(page);
+  const d2 = await lastDraw();
+  assert.ok(Math.abs(d.info - 123 - d2.info) <= 3, `pane ${d.info} -> ${d2.info}`);
+  assert.ok(d2.view > d.view + 100);
+  // its own scrollbar; Shift+wheel over it moves the columns, not the timeline
+  assert.ok(await page.locator(".epq-gantt-block").first().locator(".epq-htrack.is-info:not(.is-idle)").count());
+  const g0 = await geom(page);
+  const cell = await page.locator(".epq-gantt-block").first().locator(".epq-dcw").first().boundingBox();
+  await page.mouse.move(cell.x + 20, cell.y + 10);
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 80);
+  await page.keyboard.up("Shift");
+  await settle(page);
+  const g1 = await geom(page);
+  assert.ok(g1.info > 0, "columns slid");
+  assert.equal(g1.left, g0.left, "timeline stayed");
+  await page.waitForTimeout(1700);
+  const views = (await page.evaluate(() => window.__data)).views;
+  assert.equal(views[key].infoW, d2.info);
+  assert.equal(Object.values(views).filter((v) => v.infoW != null).length, 1, "only this chart");
+  // double-click: automatic again
+  await page.locator(".epq-gantt-block").first().locator(".epq-split").dblclick();
+  await settle(page);
+  assert.equal((await lastDraw()).info, d.info);
+  await page.close();
+});
+
+await test("fixed height: drag the bottom edge; stays when rows change; double-click back to automatic", async () => {
+  const page = await open();
+  const h0 = (await geom(page)).host.height;
+  const key = await blockOf(page, 0);
+  const grip = await page.locator(".epq-gantt-block").first().locator(".epq-gantt-resizer").boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 154, { steps: 6 });
+  await page.mouse.up();
+  await settle(page);
+  const h1 = (await geom(page)).host.height;
+  assert.ok(Math.abs(h1 - (h0 + 150)) <= 3, `${h0} -> ${h1}`);
+  let v = await page.evaluate((k) => window.__plugin.views[k], key);
+  assert.equal(v.heightMode, "fixed");
+  await page.locator('.epq-gantt-block').first().locator('.epq-row[data-task="r.0"] .epq-chev').click();
+  await settle(page);
+  assert.equal(Math.round((await geom(page)).host.height), Math.round(h1), "fixed: folding keeps the height");
+  // the scrollbar stays right under the last row even with room to spare
+  const g = await geom(page);
+  assert.ok(g.hbar.top - g.last.bottom <= 1);
+  // fullscreen uses the window, then gives the fixed height back
+  await page.evaluate(() => [...window.__plugin.blocks][0].setExpanded(true));
+  await settle(page);
+  const full = await page.locator("body > .epq-gantt-block.is-expanded .epq-gantt-host").boundingBox();
+  assert.ok(full.height > 600, `full screen ${full.height}`);
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert.equal(Math.round((await geom(page)).host.height), Math.round(h1));
+  v = await page.evaluate((k) => window.__plugin.views[k], key);
+  assert.equal(v.height, Math.round(h1), "full screen didn't overwrite it");
+  await page.locator(".epq-gantt-block").first().locator(".epq-gantt-resizer").dblclick();
+  await settle(page);
+  assert.ok((await geom(page)).host.height < h1 - 50, "automatic again");
+  assert.equal((await page.evaluate((k) => window.__plugin.views[k], key)).heightMode, "auto");
+  await page.close();
+});
+
+await test("a chart with height: in its YAML keeps it; the layout popover switches modes", async () => {
+  const page = await open({ note: chartNote(3, { extra: "height: 300\n" }), lang: "ja" });
+  await settle(page);
+  assert.ok(Math.abs((await geom(page)).host.height - 300) <= 1);
+  await page.evaluate(() => [...window.__plugin.blocks][0].openLayoutSettings({ x: 200, y: 200 }));
+  await page.waitForSelector(".epq-gantt-popover.is-layout");
+  assert.equal(await page.locator(".is-layout select").inputValue(), "fixed");
+  await page.locator(".is-layout select").selectOption("auto");
+  await settle(page);
+  assert.ok((await geom(page)).host.height < 300 - 40);
+  assert.ok((await note(page)).includes("height: 300"), "the YAML is left alone");
+  await page.close();
+});
+
+await test("scroll position: kept on edit, re-render and full screen; a new scale keeps the dates in view", async () => {
+  const page = await open({ note: chartNote(4, { span: 200 }) });
+  await settle(page);
+  await page.evaluate(() => { document.querySelector(".epq-chart").scrollLeft = 1500; });
+  await settle(page);
+  await page.evaluate(() => window.__draw()); // the note is opened again
+  await settle(page);
+  assert.equal((await geom(page)).left, 1500);
+  await page.locator('.epq-row[data-task="r.1"] .epq-nname').dblclick();
+  await page.locator("input.epq-rename").fill("Renamed");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.__note.includes("Renamed"));
+  await settle(page);
+  assert.equal((await geom(page)).left, 1500, "after an edit");
+  await page.evaluate(() => [...window.__plugin.blocks][0].setExpanded(true));
+  await settle(page);
+  await page.evaluate(() => [...window.__plugin.blocks][0].setExpanded(false));
+  await settle(page);
+  assert.equal((await geom(page)).left, 1500, "after full screen");
+  const centre = () => page.evaluate(() => { const d = [...window.__plugin.blocks][0].lastDraw; return d.axis.time(d.scroller.scrollLeft + d.timelineView() / 2); });
+  const c0 = await centre();
+  await page.locator(".epq-seg-group button", { hasText: "Week" }).click();
+  await settle(page);
+  const c1 = await centre();
+  assert.ok(Math.abs(c1 - c0) < 3 * 86400000, `week keeps the dates: ${new Date(c0).toISOString()} ${new Date(c1).toISOString()}`);
+  await page.locator(".epq-seg-group button", { hasText: "Month" }).click();
+  await settle(page);
+  assert.ok(Math.abs((await centre()) - c0) < 20 * 86400000, "month too");
+  await page.close();
+});
+
+await test("two charts in one note keep separate heights and scroll positions", async () => {
+  const two = chartNote(3, { span: 200 }) + "\n\n" + "```gantt\nrows:\n  - label: B\n    plan: [2026-12-01, 300d]\n```\n";
+  const page = await open({ note: two });
+  await settle(page);
+  await page.evaluate(() => { const s = document.querySelectorAll(".epq-chart"); s[0].scrollLeft = 900; s[1].scrollLeft = 2000; });
+  await settle(page);
+  const [k0, k1] = [await blockOf(page, 0), await blockOf(page, 1)];
+  const v = await page.evaluate(([a, b]) => [window.__plugin.views[a].scroll.left, window.__plugin.views[b].scroll.left], [k0, k1]);
+  assert.deepEqual(v, [900, 2000]);
+  await page.evaluate(() => window.__draw());
+  await settle(page);
+  assert.equal((await geom(page, 0)).left, 900);
+  assert.equal((await geom(page, 1)).left, 2000);
+  await page.close();
+});
+
+await test("settings: Shift+wheel, panning, pinned names and saved scroll can be turned off", async () => {
+  const page = await open({ note: PAN_NOTE, data: { shiftWheel: false, dragPan: false, pinNames: false, keepScroll: false } });
+  await settle(page);
+  let g = await geom(page);
+  assert.ok(await page.locator(".epq-chart:not(.is-pinned):not(.is-pannable)").count());
+  await page.mouse.move(g.scroller.x + g.scroller.width - 200, g.last.y + 20);
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 300);
+  await page.keyboard.up("Shift");
+  await settle(page);
+  assert.equal((await geom(page)).left, g.left, "no Shift+wheel");
+  const empty = { x: g.scroller.x + g.scroller.width - 30, y: g.last.y - 3 * 40 + 20 };
+  await page.mouse.move(empty.x, empty.y);
+  await page.mouse.down();
+  await page.mouse.move(empty.x - 250, empty.y, { steps: 6 });
+  await page.mouse.up();
+  assert.equal((await geom(page)).left, g.left, "no panning");
+  // the scrollbar still works, but the position isn't saved
+  await page.evaluate(() => { document.querySelector(".epq-chart").scrollLeft = 700; });
+  await settle(page);
+  const key = await blockOf(page, 0);
+  assert.equal(await page.evaluate((k) => window.__plugin.views[k]?.scroll ?? null, key), null);
+  await page.close();
+});
+
+await test("a one-row chart still shows the whole quick-edit popover and tooltip", async () => {
+  const page = await open({ note: chartNote(1) });
+  await settle(page);
+  const bar = page.locator('rect.is-draggable[data-task="r.0"]');
+  await bar.evaluate((el) => { el.closest(".epq-chart").scrollLeft = Math.max(0, Number(el.getAttribute("x")) - 40); });
+  await bar.hover({ position: { x: 10, y: 10 } });
+  await page.waitForSelector(".epq-gantt-tooltip.is-visible");
+  const tip = await page.locator(".epq-gantt-tooltip").boundingBox();
+  assert.ok(tip.height > 40 && tip.y + tip.height <= 900, "tooltip in the window");
+  await bar.dblclick({ position: { x: 10, y: 10 } });
+  await page.waitForSelector(".epq-gantt-popover.is-quick");
+  const pop = await page.locator(".epq-gantt-popover").boundingBox();
+  const block = await page.locator(".epq-gantt-block").boundingBox();
+  assert.ok(pop.y + pop.height <= block.y + block.height + 1, "popover inside the (grown) block");
+  assert.ok(await page.locator(".is-quick button.mod-cta").isVisible());
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert.ok((await page.locator(".epq-gantt-block").boundingBox()).height < pop.height, "the block shrinks back");
   await page.close();
 });
 

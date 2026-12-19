@@ -26,9 +26,9 @@ assert.equal(t[3].datePlannedStart, null);
 assert.equal(iso(t[4].datePlannedEnd), "2027-01-18");            // single plan date = same-day end
 assert.equal(new Set(t.map((x) => x.id)).size, t.length);        // ids unique
 
-assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", height: 520, padding: 7, hatch: true, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", height: 520, heightSet: false, maxHeight: null, padding: 7, hatch: true, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
 assert.deepEqual(readBlockOptions({ scale: "week", mode: "plan", height: 9999, editable: true }),
-  { scale: "week", mode: "planned", height: 1600, padding: 7, hatch: true, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+  { scale: "week", mode: "planned", height: 1600, heightSet: true, maxHeight: null, padding: 7, hatch: true, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
 console.log("model tests passed");
 assert.equal(readBlockOptions({ padding: 21 }).padding, 21);
 console.log("padding ok");

@@ -12,6 +12,7 @@ import { createVisualEditor, pathFromId } from "./visual.js";
 import { createCodeEditor } from "./codeeditor.js";
 import { drawChart } from "./chart.js";
 import { buildColumns, matchColumn, resolveLayout, visibleColumns, moveStep, moveToVisibleSlot, humanize, sortValue } from "./columns.js";
+import { heightPlan, readMaxHeight, HEIGHT_LIMITS } from "./viewport.js";
 import { layoutChart, buildImageSvg, buildPrintPages, buildPrintHtml, buildCsv, exportFileName, printDesignWidth, estimate, FONT } from "./export.js";
 import { t, fmtDate, setLocale, resolveLocale, fmtTimeRange, fmtClock } from "./i18n.js";
 import { nowWall, resolveRange as resolveTimed, writeRange, segStop, parseSpan, spanText, dateTimeText, isoDay, durationText, workingMs, parseClock, clockText, MINUTE, HOUR } from "./datetime.js";
@@ -129,6 +130,8 @@ class GanttBlock extends MarkdownRenderChild {
   onunload() {
     this.dead = true;
     this.plugin.blocks.delete(this);
+    clearTimeout(this.widthTimer);
+    this.lastDraw?.dispose?.();
     this.closePopover();
     this.disposePrintFrame();
     this.collapseExpanded();
@@ -147,6 +150,9 @@ class GanttBlock extends MarkdownRenderChild {
     const block = this.blockEl;
     if (!block || on === this.isFull()) return;
     this.closePopover();
+    // Moving the block resets its scroll positions: take them along.
+    const sc = this.lastDraw?.scroller;
+    const keep = sc?.isConnected ? { left: sc.scrollLeft, top: sc.scrollTop, info: this.lastDraw.infoX?.() ?? 0 } : null;
     if (on) {
       const ph = createDiv({ cls: "epq-gantt-placeholder" });
       ph.style.height = `${block.offsetHeight}px`;
@@ -162,7 +168,7 @@ class GanttBlock extends MarkdownRenderChild {
     }
     this.view({ expanded: undefined });
     this.syncFullButton();
-    requestAnimationFrame(() => this.draw());
+    requestAnimationFrame(() => this.draw(false, keep));
     if (on) block.focus({ preventScroll: true });
   }
 
@@ -200,12 +206,17 @@ class GanttBlock extends MarkdownRenderChild {
       if (!task || el.closest(".epq-nc.is-renaming")) return hide();
       this.fillTooltip(tip, task);
       tip.addClass("is-visible");
-      const box = this.blockEl.getBoundingClientRect();
-      let x = e.clientX - box.left + 14;
-      const y = e.clientY - box.top + 16;
-      if (x + tip.offsetWidth > box.width - 6) x = Math.max(6, e.clientX - box.left - tip.offsetWidth - 14);
-      tip.style.left = `${x}px`;
-      tip.style.top = `${Math.min(y, Math.max(6, box.height - tip.offsetHeight - 6))}px`;
+      // Enhanced: placed against the window (position: fixed), so a short chart doesn't cut it off.
+      const w = this.blockEl.ownerDocument.defaultView ?? window;
+      tip.style.left = "0px";
+      tip.style.top = "0px";
+      const o = tip.getBoundingClientRect(); // where (0, 0) ends up: the window, or a transformed ancestor
+      let x = e.clientX + 14;
+      let y = e.clientY + 16;
+      if (x + tip.offsetWidth > w.innerWidth - 6) x = Math.max(6, e.clientX - tip.offsetWidth - 14);
+      if (y + tip.offsetHeight > w.innerHeight - 6) y = Math.max(6, e.clientY - tip.offsetHeight - 12);
+      tip.style.left = `${x - o.left}px`;
+      tip.style.top = `${y - o.top}px`;
     };
     this.hostEl.addEventListener("pointermove", (e) => {
       last = e;
@@ -479,9 +490,11 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   // (Re)draws the chart. Scroll position is kept unless `scrollToToday` is set.
-  draw(scrollToToday = false, scroll = null) {
+  draw(scrollToToday = false, scroll = null, centerTime = null) {
     if (!this.hostEl || this.dead) return;
     try {
+      const plan = heightPlan({ ...this.layoutConfig(), full: this.isFull() });
+      this.hostEl.style.height = plan.host ? `${plan.host}px` : "";
       this.visible = visibleTasks(this.arranged(), this.collapsed);
       const st = this.plugin.state;
       const size = this.sizes();
@@ -518,7 +531,22 @@ class GanttBlock extends MarkdownRenderChild {
         holidayNames: !!st.holidayNames,
         selectedId: this.selectedId,
         scroll,
-        onScroll: (left, top) => { this.scrollPos = { left, top }; this.view({ scroll: this.scrollPos }); },
+        centerTime,
+        // Enhanced: scrolling and the panes (see viewport.js)
+        scrollerMax: plan.scroller,
+        hostWidth: this.hostEl.clientWidth,
+        pinNames: st.pinNames !== false,
+        infoW: this.infoW ?? null,
+        infoX: this.scrollPos?.info ?? 0,
+        pan: st.dragPan !== false,
+        shiftWheel: st.shiftWheel !== false,
+        alwaysHBar: st.alwaysHBar !== false,
+        onInfoResize: (w, final) => this.setInfoWidth(w, final),
+        onWidthChange: () => { clearTimeout(this.widthTimer); this.widthTimer = window.setTimeout(() => this.draw(), 120); },
+        onScroll: (left, top, info) => {
+          this.scrollPos = { left, top, info };
+          if (st.keepScroll !== false) this.view({ scroll: this.scrollPos });
+        },
         onSelect: (id) => { this.selectedId = id; },
         onToggle: (id) => this.toggleTask(id),
         onReorder: (id, slot) => this.reorderVisible(id, slot),
@@ -536,6 +564,7 @@ class GanttBlock extends MarkdownRenderChild {
         scrollToToday,
       });
       this.lastDraw = result;
+      this.blockEl?.toggleClass("is-height-fixed", plan.host != null);
     } catch (e) {
       console.error(e);
       this.hostEl.textContent = "";
@@ -641,14 +670,14 @@ class GanttBlock extends MarkdownRenderChild {
     const host = block.createDiv({ cls: "epq-gantt-host" });
     host.id = this.id;
     this.height = view.height ?? this.height;
-    host.style.height = `${this.height ?? opts.height}px`;
+    this.infoW = Number.isFinite(view.infoW) ? view.infoW : null;
     this.hostEl = host;
     this.addResizer(block, host);
     this.visible = visibleTasks(tasks, this.collapsed);
     this.setupTooltip();
     this.setupKeys(block);
     if (wasFull || this.wantFull) { this.wantFull = false; this.setExpanded(true); }
-    const scroll = this.scrollPos ?? view.scroll ?? null;
+    const scroll = this.scrollPos ?? (this.plugin.state.keepScroll !== false ? view.scroll : null) ?? null;
     this.draw(!scroll, scroll);
   }
 
@@ -678,7 +707,33 @@ class GanttBlock extends MarkdownRenderChild {
     });
   }
 
-  // Drag the bar along the bottom edge to make the chart taller or shorter (remembered for this chart).
+  // Enhanced: how tall the chart is. Automatic (default): as tall as its visible rows, up to a maximum, then the rows
+  // scroll inside. Fixed: the height the reader dragged to (or the YAML's `height:`), whatever the rows.
+  // Per chart (data.json views) > the YAML > the plugin settings.
+  layoutConfig() {
+    const st = this.plugin.state;
+    const v = this.view();
+    const o = this.opts ?? {};
+    const maxHeight = readMaxHeight(v.maxHeight) ?? o.maxHeight ?? readMaxHeight(st.maxHeight) ?? 600;
+    const fixedBefore = this.height != null || v.height != null || o.heightSet; // a height chosen earlier is kept
+    const mode = v.heightMode === "auto" || v.heightMode === "fixed" ? v.heightMode : fixedBefore ? "fixed" : st.heightMode === "fixed" ? "fixed" : "auto";
+    const height = this.height ?? v.height ?? o.height ?? 520;
+    return { mode, height, maxHeight };
+  }
+
+  setLayout(patch) {
+    if ("height" in patch) this.height = patch.height ?? undefined;
+    this.view(patch);
+    this.draw();
+  }
+
+  setInfoWidth(w, final) {
+    this.infoW = w == null ? null : Math.max(0, Math.round(w));
+    this.draw();
+    if (final) this.view({ infoW: this.infoW ?? undefined });
+  }
+
+  // Drag the bar along the bottom edge: the chart takes that height (fixed). Double-click: back to automatic.
   addResizer(block, host) {
     const bar = block.createDiv({ cls: "epq-gantt-resizer", attr: { title: t("tip.resize") } });
     bar.addEventListener("pointerdown", (e) => {
@@ -687,24 +742,69 @@ class GanttBlock extends MarkdownRenderChild {
       const doc = block.ownerDocument;
       const y0 = e.clientY;
       const h0 = host.offsetHeight;
+      const [lo, hi] = HEIGHT_LIMITS.fixed;
       bar.addClass("is-dragging");
+      let moved = false;
       const move = (ev) => {
-        this.height = Math.max(160, Math.round(h0 + ev.clientY - y0));
-        host.style.height = `${this.height}px`;
+        if (!moved && Math.abs(ev.clientY - y0) < 3) return;
+        moved = true;
+        this.height = Math.min(hi, Math.max(lo, Math.round(h0 + ev.clientY - y0)));
+        const plan = heightPlan({ mode: "fixed", height: this.height });
+        host.style.height = `${plan.host}px`;
+        const sc = host.querySelector(".epq-chart");
+        if (sc) sc.style.maxHeight = `${plan.scroller}px`;
       };
       const up = () => {
         doc.removeEventListener("pointermove", move);
         doc.removeEventListener("pointerup", up);
         doc.removeEventListener("pointercancel", up);
         bar.removeClass("is-dragging");
-        this.view({ height: this.height });
+        if (!moved) return;
+        this.view({ height: this.height, heightMode: "fixed" });
         this.draw();
       };
       doc.addEventListener("pointermove", move);
       doc.addEventListener("pointerup", up);
       doc.addEventListener("pointercancel", up);
     });
-    bar.addEventListener("dblclick", () => { this.height = undefined; this.view({ height: undefined }); host.style.height = `${this.opts.height}px`; this.draw(); });
+    bar.addEventListener("dblclick", () => this.setLayout({ height: undefined, heightMode: "auto" }));
+  }
+
+  // The chart's height and scrolling, for this chart only (the ⋯ menu).
+  openLayoutSettings(anchor) {
+    this.openPopover(anchor ?? { x: 100, y: 100 }, "is-layout", (p) => {
+      const cfg = this.layoutConfig();
+      p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("ly.title") });
+      const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
+      const sel = field(t("ly.mode")).createEl("select", { attr: { "aria-label": t("ly.mode") } });
+      sel.createEl("option", { value: "auto", text: t("ly.auto") });
+      sel.createEl("option", { value: "fixed", text: t("ly.fixed") });
+      sel.value = cfg.mode;
+      const px = (label, value, placeholder) => {
+        const r = field(label);
+        const i = r.createEl("input", { type: "number", attr: { min: "0", step: "20", "aria-label": label, placeholder } });
+        i.value = value == null ? "" : String(value);
+        r.createSpan({ text: "px" });
+        return i;
+      };
+      const fixed = px(t("ly.height"), Math.round(cfg.height), "520");
+      const max = px(t("ly.max"), cfg.maxHeight || "", t("ly.none"));
+      const sync = () => { fixed.disabled = sel.value !== "fixed"; max.disabled = sel.value === "fixed"; };
+      sync();
+      sel.addEventListener("change", () => { sync(); this.setLayout({ heightMode: sel.value, ...(sel.value === "fixed" ? { height: Number(fixed.value) || cfg.height } : {}) }); });
+      fixed.addEventListener("change", () => { const n = Number(fixed.value); if (n > 0) this.setLayout({ heightMode: "fixed", height: Math.min(HEIGHT_LIMITS.fixed[1], Math.max(HEIGHT_LIMITS.fixed[0], n)) }); });
+      max.addEventListener("change", () => { const v = readMaxHeight(max.value.trim() === "" ? 0 : max.value); this.setLayout({ maxHeight: v ?? 0 }); });
+      p.createDiv({ cls: "epq-time-note", text: t("ly.note") });
+      const acts = p.createDiv({ cls: "epq-pop-actions" });
+      if (this.lastDraw?.fullDetailW > 0) acts.createEl("button", { text: t("ly.infoReset") }).addEventListener("click", () => this.setInfoWidth(null, true));
+      acts.createEl("button", { text: t("tm.defaults") }).addEventListener("click", () => {
+        this.closePopover();
+        this.height = undefined;
+        this.view({ heightMode: undefined, height: undefined, maxHeight: undefined, infoW: undefined });
+        this.infoW = null;
+        this.draw();
+      });
+    });
   }
 
   // Settings, theme or language changed: rebuild (the toolbar and labels may differ).
@@ -774,6 +874,7 @@ class GanttBlock extends MarkdownRenderChild {
     this.popoverCleanup = null;
     this.popover?.remove();
     this.popover = null;
+    if (this.blockEl) this.blockEl.style.minHeight = "";
     this.popoverAnchor?.removeClass?.("is-open");
     this.popoverAnchor = null;
     this.refreshColumnsPanel = null;
@@ -793,19 +894,25 @@ class GanttBlock extends MarkdownRenderChild {
     build(pop);
 
     const bb = this.blockEl.getBoundingClientRect();
+    // Enhanced: a chart is only as tall as its rows now, so a popover may be taller than the chart. It gets the room
+    // it needs (up to most of the window), and the chart grows to hold it while it is open (the block clips).
+    const winH = this.blockEl.ownerDocument.defaultView?.innerHeight ?? 800;
+    const room = this.isFull() ? bb.height : Math.max(bb.height, Math.min(640, winH - 40));
     if (isEl) {
       const tb = this.toolbarEl.getBoundingClientRect();
       const ab = anchor.getBoundingClientRect();
       const top = tb.bottom - bb.top + 4;
       pop.style.top = `${top}px`;
-      pop.style.maxHeight = `${Math.max(160, bb.height - top - 8)}px`;
+      pop.style.maxHeight = `${Math.max(160, room - top - 8)}px`;
       pop.style.left = `${Math.max(8, Math.min(ab.left - bb.left, bb.width - pop.offsetWidth - 8))}px`;
     } else {
-      const top = Math.max(8, Math.min(anchor.y - bb.top + 8, bb.height - pop.offsetHeight - 8));
+      pop.style.maxHeight = `${Math.max(160, room - 16)}px`;
+      const top = Math.max(8, Math.min(anchor.y - bb.top + 8, room - pop.offsetHeight - 8));
       pop.style.top = `${top}px`;
-      pop.style.maxHeight = `${Math.max(160, bb.height - 16)}px`;
       pop.style.left = `${Math.max(8, Math.min(anchor.x - bb.left + 8, bb.width - pop.offsetWidth - 8))}px`;
     }
+    const need = Math.ceil(parseFloat(pop.style.top) + pop.offsetHeight + 8);
+    if (!this.isFull() && need > bb.height) this.blockEl.style.minHeight = `${need}px`;
 
     const onDown = (e) => {
       if (!pop.contains(e.target) && !(isEl && anchor.contains(e.target)) && !e.target.closest?.(".menu")) this.closePopover();
@@ -1274,8 +1381,13 @@ class GanttBlock extends MarkdownRenderChild {
   setScale(scale) {
     this.state.scale = scale;
     this.state.ppd = null;
+    // Enhanced: keep the dates that were in the middle of the view in the middle (not a jump to today).
+    const d = this.lastDraw;
+    let center = null;
+    if (d?.scroller?.isConnected && d.axis?.time) center = d.axis.time(d.scroller.scrollLeft - (d.pinned ? 0 : d.leftW) + d.timelineView() / 2);
     this.view({ scale, ppd: null });
-    this.draw(true); // a new scale changes every x position, so jump to today
+    if (center != null && Number.isFinite(center)) this.draw(false, null, center);
+    else this.draw(true);
     this.syncButtons();
   }
 
@@ -1288,9 +1400,7 @@ class GanttBlock extends MarkdownRenderChild {
 
   // Pick the finest scale at which every task fits the visible width, and stretch it to fill that width.
   fitAll() {
-    const host = this.lastDraw;
-    const view = this.hostEl?.querySelector(".epq-chart")?.clientWidth ?? 800;
-    const avail = Math.max(200, view - (host?.nameW ?? 200) - (host?.detailW ?? 0) - 4);
+    const avail = Math.max(200, (this.lastDraw?.timelineView?.() ?? 600) - 4);
     const marks = (this.opts.markers ?? []).map((m) => m.date);
     if (this.state.scale === "hour") {
       // The hour scale stays the hour scale: stretch or squeeze the hours so every task fits.
@@ -1428,6 +1538,9 @@ class GanttBlock extends MarkdownRenderChild {
       menu.addItem((it) => it.setTitle(t("tm.title")).setIcon("clock").onClick(() => this.openTimeSettings(this.btn?.time?.isConnected && !this.btn.time.classList.contains("is-hidden") ? this.btn.time : { x: evt.clientX, y: evt.clientY })));
       menu.addSeparator();
     }
+    menu.addItem((it) => it.setTitle(t("ly.title")).setIcon("ruler").onClick(() => this.openLayoutSettings({ x: evt.clientX, y: evt.clientY })));
+    if (this.layoutConfig().mode === "fixed") menu.addItem((it) => it.setTitle(t("ly.toAuto")).setIcon("fold-vertical").onClick(() => this.setLayout({ height: undefined, heightMode: "auto" })));
+    menu.addSeparator();
     if (!shown.has("mode")) {
       for (const [m, key] of MODES) menu.addItem((it) => it.setTitle(t(key)).setChecked(this.state.mode === m).onClick(() => this.setMode(m)));
       menu.addSeparator();
@@ -1475,6 +1588,7 @@ class GanttBlock extends MarkdownRenderChild {
     this.userSort = undefined;
     this.filter = { text: "", tag: "" };
     this.height = undefined;
+    this.infoW = null;
     this.scrollPos = null;
     this.plugin.resetView(this.viewKey());
     this.render();

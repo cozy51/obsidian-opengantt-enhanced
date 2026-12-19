@@ -4,6 +4,7 @@ import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
 import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
 import { MINUTE, durationText, segStop } from "./datetime.js";
+import { paneWidths, thumbGeometry, posFromThumb, wheelDelta, isSideways, clampScroll } from "./viewport.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ROW_H = 40;
@@ -339,25 +340,40 @@ export function drawChart(host, ctx) {
   const shown = ctx.showTable === false ? [] : ctx.columns ?? [];
   // Widths: automatic (fit the text) unless the user dragged a column to a size.
   const W = columnWidths({ tasks, columns: shown, measure, env, px, manual: ctx.widths ?? {} });
-  const nameW = W.name;
   const cols = shown.map((c) => ({ ...c, width: W.cols.get(c.id) }));
   const detailW = cols.reduce((a, c) => a + c.width, 0);
 
+  // What was on screen before this redraw: keep it (an edit, a fold, a new column must not jump the view).
   const old = host.querySelector(".epq-chart");
-  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday ? { left: old.scrollLeft, top: old.scrollTop } : null;
-  const keepTop = old ? old.scrollTop : 0;
+  const oldInfo = old ? parseFloat(old.firstElementChild?.style.getPropertyValue("--epq-info-x")) || 0 : 0;
+  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday && ctx.centerTime == null ? { left: old.scrollLeft, top: old.scrollTop, info: oldInfo } : null;
+  const keepTop = ctx.scroll?.top ?? (old ? old.scrollTop : 0);
+  host.__epqDispose?.();
   host.textContent = "";
 
   const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts), opts.time);
   const hour = axis.scale === "hour";
-  const totalW = nameW + detailW + axis.width;
+  // Enhanced: the name column and the information columns stay on the left while the timeline scrolls; the
+  // information columns get a pane of their own (with its own scrollbar) so they never squeeze the timeline away.
+  const hostW = ctx.hostWidth ?? host.clientWidth ?? 0;
+  const pinned = ctx.pinNames !== false;
+  const pane = paneWidths({ hostW, nameW: W.name, detailW, axisW: axis.width, infoPref: ctx.infoW ?? null, pinNames: pinned });
+  const nameW = pane.nameW;
+  const infoW = pane.infoW;
+  const leftW = nameW + infoW;
+  const infoMax = Math.max(0, detailW - infoW);
+  let infoX = clampScroll(keep?.info ?? ctx.infoX ?? 0, infoMax);
+  const totalW = leftW + axis.width;
   const bodyH = Math.max(1, tasks.length) * ROW;
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
-  const scroller = html("div", "epq-chart", host);
+  const scroller = html("div", `epq-chart${pane.pinned ? " is-pinned" : ""}${ctx.pan !== false ? " is-pannable" : ""}`, host);
   scroller.style.fontSize = `${px}px`;
+  if (ctx.scrollerMax > 0) scroller.style.maxHeight = `${ctx.scrollerMax}px`;
   const inner = html("div", "epq-inner", scroller);
   inner.style.width = `${totalW}px`;
+  inner.style.setProperty("--epq-info-x", `${infoX}px`);
+  inner.style.setProperty("--epq-name-w", `${nameW}px`);
 
   // ---- header ----
   const arrow = (id) => (ctx.sort?.id === id ? (ctx.sort.dir === "desc" ? " ▼" : " ▲") : "");
@@ -373,7 +389,9 @@ export function drawChart(host, ctx) {
   addResizeGrip(nh, "name", nameW, WIDTH_LIMITS.name, ctx);
   const headCells = [];
   if (cols.length) {
-    const dh = html("div", "epq-dh", head);
+    const dhw = html("div", "epq-dhw", head);
+    dhw.style.width = `${infoW}px`;
+    const dh = html("div", "epq-dh", dhw);
     dh.style.width = `${detailW}px`;
     for (const col of cols) {
       const c = html("div", "epq-hcell epq-hcol", dh, `${col.label}${arrow(col.id)}`);
@@ -490,7 +508,9 @@ export function drawChart(host, ctx) {
     });
     if (ctx.onContextMenu) nc.addEventListener("contextmenu", (e) => { if (e.target.closest(".epq-rename")) return; e.preventDefault(); select(t.id); ctx.onContextMenu(e, t.id); });
     if (cols.length) {
-      const dc = html("div", "epq-dc", row);
+      const dcw = html("div", "epq-dcw", row);
+      dcw.style.width = `${infoW}px`;
+      const dc = html("div", "epq-dc", dcw);
       dc.style.width = `${detailW}px`;
       for (const col of cols) {
         const extra = col.cls ? ` ${col.cls(t, env)}` : "";
@@ -505,7 +525,7 @@ export function drawChart(host, ctx) {
 
   // ---- body: timeline (one SVG) ----
   const bs = svg("svg", { width: axis.width, height: bodyH, class: "epq-bsvg" }, body);
-  bs.style.left = `${nameW + detailW}px`;
+  bs.style.left = `${leftW}px`;
   const defs = svg("defs", {}, bs);
   const pat = svg("pattern", { id: patternId, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
   svg("rect", { width: 3.5, height: 8, class: "epq-stripe" }, pat);
@@ -605,26 +625,230 @@ export function drawChart(host, ctx) {
   svg("line", { x1: axis.todayX, x2: axis.todayX, y1: 0, y2: bodyH, class: "epq-today" }, bs);
   svg("line", { x1: axis.todayX, x2: axis.todayX, y1: HEAD_H - 9, y2: HEAD_H, class: "epq-today" }, hs);
 
-  // ---- scroll position ----
+  // ---- scrolling (Enhanced) ----
+  // The timeline's position is scroller.scrollLeft; with the left panes pinned, scrollLeft 0 shows the axis from its
+  // start right beside them. `base` is where the timeline begins in the scroller's coordinates when nothing is pinned.
+  const base = pane.pinned ? 0 : leftW;
+  const timelineView = () => Math.max(1, (scroller.clientWidth || hostW || 800) - (pane.pinned ? leftW : 0));
+  const disposers = [];
+  const win = host.ownerDocument.defaultView ?? window;
+  const doc = host.ownerDocument;
+  const report = () => ctx.onScroll?.(scroller.scrollLeft, scroller.scrollTop, infoX);
+
+  // Horizontal scrollbars of our own: always visible when there is something to scroll (overlay scrollbars and
+  // theme colours can hide the native ones), right under the last row, one per pane.
+  const hbar = html("div", `epq-hbar${ctx.alwaysHBar === false ? " is-autohide" : ""}`, host);
+  const makeTrack = (cls, get, set) => {
+    const track = html("div", `epq-htrack ${cls}`, hbar);
+    const thumb = html("div", "epq-hthumb", track);
+    let geo = null;
+    const update = () => {
+      const g = get();
+      geo = g.track > 0 ? thumbGeometry(g.track, g.view, g.content, g.pos) : null;
+      track.style.left = `${g.left}px`;
+      track.style.width = `${Math.max(0, g.track)}px`;
+      track.classList.toggle("is-idle", !geo);
+      if (geo) { thumb.style.width = `${geo.size}px`; thumb.style.transform = `translateX(${geo.offset}px)`; }
+      return !!geo;
+    };
+    thumb.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !geo) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x0 = e.clientX;
+      const o0 = geo.offset;
+      const g0 = { ...geo, track: get().track };
+      thumb.classList.add("is-dragging");
+      doc.body.classList.add("epq-hscrolling");
+      const move = (ev) => set(posFromThumb(o0 + ev.clientX - x0, g0.track, g0.size, g0.max));
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        thumb.classList.remove("is-dragging");
+        doc.body.classList.remove("epq-hscrolling");
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+    // A click on the track pages towards the click.
+    track.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !geo || e.target === thumb) return;
+      e.preventDefault();
+      const r = track.getBoundingClientRect();
+      const g = get();
+      const dir = e.clientX - r.left < geo.offset ? -1 : 1;
+      set(g.pos + dir * g.view * 0.9);
+    });
+    return { track, update };
+  };
+  const setInfo = (v) => {
+    const nx = clampScroll(v, infoMax);
+    if (nx === infoX) return;
+    infoX = nx;
+    inner.style.setProperty("--epq-info-x", `${infoX}px`);
+    info?.update();
+    report();
+  };
+  const vbarW = () => Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+  const info = pane.pinned && infoMax > 0
+    ? makeTrack("is-info", () => ({ left: nameW, track: infoW, view: infoW, content: detailW, pos: infoX }), setInfo)
+    : null;
+  const time = makeTrack("is-time", () => {
+    const left = pane.pinned ? leftW : 0;
+    return { left, track: scroller.clientWidth - left, view: scroller.clientWidth - left, content: scroller.scrollWidth - left, pos: scroller.scrollLeft };
+  }, (v) => { scroller.scrollLeft = v; });
+  const syncBars = () => {
+    const a = info ? info.update() : false;
+    const b = time.update();
+    hbar.style.paddingRight = `${vbarW()}px`;
+    hbar.classList.toggle("is-empty", !a && !b);
+  };
+
+  // Drag the border between the information pane and the timeline to widen or narrow the pane.
+  let split = null;
+  if (pane.pinned && detailW > 0 && ctx.onInfoResize) {
+    split = html("div", "epq-split", host);
+    split.title = tr("tip.split");
+    split.addEventListener("dblclick", (e) => { e.preventDefault(); ctx.onInfoResize(null, true); });
+    split.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x0 = e.clientX;
+      let last = infoW;
+      let frame = 0;
+      let moved = false;
+      split.classList.add("is-dragging");
+      doc.body.classList.add("epq-resizing");
+      const move = (ev) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+        moved = true;
+        last = Math.max(0, Math.round(infoW + ev.clientX - x0));
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; ctx.onInfoResize(last, false); });
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        doc.body.classList.remove("epq-resizing");
+        split?.classList.remove("is-dragging");
+        cancelAnimationFrame(frame);
+        if (moved) ctx.onInfoResize(last, true);
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+  }
+  const placeSplit = () => {
+    if (!split) return;
+    split.style.left = `${leftW - 3}px`;
+    split.style.height = `${scroller.clientHeight}px`;
+  };
+
+  // Wheel: a sideways wheel (touchpad swipe, Shift+wheel) moves the timeline, or the information pane when the
+  // pointer is over it. A plain wheel is left to the browser: it scrolls the rows, then the note.
+  scroller.addEventListener("wheel", (e) => {
+    const d = wheelDelta(e, { shiftWheel: ctx.shiftWheel !== false });
+    if (!isSideways(d)) return;
+    if (info && e.target.closest?.(".epq-dhw, .epq-dcw")) {
+      e.preventDefault();
+      setInfo(infoX + d.dx);
+      return;
+    }
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    if (max <= 0) return;
+    e.preventDefault();
+    scroller.scrollLeft = clampScroll(scroller.scrollLeft + d.dx, max);
+  }, { passive: false });
+
+  // Drag the empty timeline (or its header) to pan, like a CAD view. Bars keep their own drag (move, resize), and
+  // a press that doesn't move stays a click.
+  if (ctx.pan !== false) {
+    scroller.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      // empty timeline = the row hit areas (they select on click) but not bars, tags or handles
+      if (!t.closest?.(".epq-bsvg, .epq-ch") || t.closest("[data-task]:not(.epq-rowhit), .epq-resize, button, input")) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      const l0 = scroller.scrollLeft, t0 = scroller.scrollTop;
+      const vertical = scroller.scrollHeight > scroller.clientHeight + 1;
+      let active = false;
+      const move = (ev) => {
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (!active) {
+          if (Math.hypot(dx, dy) < 4) return;
+          active = true;
+          doc.body.classList.add("epq-panning");
+          scroller.classList.add("is-panning");
+        }
+        ev.preventDefault();
+        scroller.scrollLeft = l0 - dx;
+        if (vertical && e.pointerType !== "touch") scroller.scrollTop = t0 - dy;
+      };
+      const up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        doc.body.classList.remove("epq-panning");
+        scroller.classList.remove("is-panning");
+        if (!active) return;
+        // the click that ends a pan selects nothing
+        const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        scroller.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => scroller.removeEventListener("click", swallow, { capture: true }), 0);
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+  }
+
+  // Where to start: as it was; else around a given moment (a new scale keeps the same dates in view); else today
+  // in the middle (the hour scale: the first task, when "now" is on another day).
   const apply = () => {
-    if (keep) { scroller.scrollLeft = keep.left; scroller.scrollTop = keep.top; return; }
-    const view = scroller.clientWidth || host.clientWidth || 800;
-    // Bring today to the middle of the timeline. Snap so the timeline starts flush against the name column (no
-    // half-hidden detail column); scroll left to see the detail columns.
-    // Hour scale with "now" on another day: start at the first task instead (a little before it).
-    const away = hour && !axis.nowInside && bars.length;
-    const want = away ? detailW + Math.min(...bars.map((b) => b.x)) - 40 : detailW + axis.todayX - (view - nameW) * 0.5;
-    scroller.scrollLeft = want < detailW / 2 ? 0 : Math.max(detailW, want);
-    scroller.scrollTop = keepTop;
+    if (keep) {
+      scroller.scrollLeft = keep.left;
+      scroller.scrollTop = keep.top;
+    } else {
+      const view = timelineView();
+      let want;
+      if (ctx.centerTime != null) want = axis.x(ctx.centerTime) - view / 2;
+      else if (hour && !axis.nowInside && bars.length) want = Math.min(...bars.map((b) => b.x)) - 40;
+      else want = axis.todayX - view * 0.5;
+      want += base;
+      scroller.scrollLeft = !pane.pinned && want < leftW / 2 ? 0 : Math.max(0, want);
+      scroller.scrollTop = keepTop;
+    }
+    syncBars();
+    placeSplit();
   };
   apply();
-  requestAnimationFrame(apply);
-  if (ctx.onScroll) {
-    let frame = 0;
-    scroller.addEventListener("scroll", () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => { frame = 0; ctx.onScroll(scroller.scrollLeft, scroller.scrollTop); });
-    }, { passive: true });
+  const raf = requestAnimationFrame(apply);
+  disposers.push(() => cancelAnimationFrame(raf));
+  let frame = 0;
+  scroller.addEventListener("scroll", () => {
+    time.update();
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; report(); });
+  }, { passive: true });
+  disposers.push(() => cancelAnimationFrame(frame));
+
+  // The note got wider or narrower (window, sidebar, full screen): the panes may need new widths.
+  if (win.ResizeObserver) {
+    let lastW = hostW;
+    const ro = new win.ResizeObserver(() => {
+      syncBars();
+      placeSplit();
+      const w = host.clientWidth;
+      if (Math.abs(w - lastW) > 1) { lastW = w; ctx.onWidthChange?.(w); }
+    });
+    ro.observe(host);
+    ro.observe(scroller);
+    disposers.push(() => ro.disconnect());
   }
-  return { scroller, axis, detailW, nameW, rowH: ROW };
+  host.__epqDispose = () => { for (const f of disposers.splice(0)) f(); host.__epqDispose = null; };
+  return { scroller, axis, detailW: infoW, fullDetailW: detailW, nameW, leftW, rowH: ROW, pinned: pane.pinned, hostW, timelineView, infoX: () => infoX, dispose: host.__epqDispose };
 }

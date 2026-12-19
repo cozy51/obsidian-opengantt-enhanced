@@ -386,12 +386,15 @@ export function readBlockOptions(doc) {
   const mode = MODES[String(doc.mode).toLowerCase()] ?? "both";
   const h = Number(doc.height);
   const height = Number.isFinite(h) ? Math.min(1600, Math.max(200, Math.round(h))) : 520;
+  const heightSet = Number.isFinite(h); // Enhanced: a chart with its own height keeps it (fixed height)
+  const mh = doc.maxHeight;
+  const maxHeight = mh === false || mh === 0 || /^(none|off|unlimited|0)$/i.test(String(mh ?? "").trim()) ? 0 : Number.isFinite(Number(mh)) && Number(mh) > 0 ? Math.min(4000, Math.max(160, Math.round(Number(mh)))) : null;
   const p = Number(doc.padding);
   const padding = Number.isFinite(p) ? Math.min(365, Math.max(0, Math.round(p))) : 7;
   const collapsed = doc.collapsed === true || doc.startCollapsed === true;
   const title = doc.title != null && String(doc.title).trim() ? String(doc.title).trim() : null;
   return {
-    scale, mode, height, padding, hatch: doc.hatch !== false, progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
+    scale, mode, height, heightSet, maxHeight, padding, hatch: doc.hatch !== false, progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
     // how the table colours task names: a family colour per branch, by status, or not at all
     nameColors: ["tree", "status", "none"].includes(doc.nameColors) ? doc.nameColors : "tree",
     tagLabels: doc.tagLabels !== false, // small tag labels beside the bars

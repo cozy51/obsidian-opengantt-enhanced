@@ -59,6 +59,14 @@ export const DEFAULT_SETTINGS = {
   nonWorking: "shade", // normal | shade | hide
   showBreaks: true,
   hideOffDays: false,
+  // Enhanced: height and scrolling (each chart can override the height from its ⋯ menu, or `height` / `maxHeight`)
+  heightMode: "auto", // auto | fixed
+  maxHeight: 600, // px, 0 = no limit
+  alwaysHBar: true,
+  shiftWheel: true,
+  dragPan: true,
+  keepScroll: true,
+  pinNames: true,
 };
 
 export const TIME_STEP_CHOICES = [5, 10, 15, 30, 60];
@@ -79,6 +87,14 @@ const L = {
     simple: "Simple", standard: "Standard", custom: "Custom", tbButtons: "Buttons shown in custom mode",
     legend: "Legend", legendDesc: "Show the legend under the toolbar. Each chart can still toggle it.", legendAuto: "Automatic (hidden in simple mode)", show: "Show", hide: "Hide",
     sticky: "Keep the toolbar visible", stickyDesc: "The toolbar sticks to the top while you scroll the note.",
+    scrolling: "Height and scrolling", scrollingDesc: "Defaults for every chart. A chart can change its height from the ⋯ menu (Chart height and scrolling) or with height / maxHeight in its YAML.",
+    heightMode: "Height", heightModeDesc: "Automatic: as tall as the visible rows. Fixed: the YAML's height (or 520 px); dragging a chart's bottom edge fixes that chart's height.",
+    hmAuto: "Automatic", hmFixed: "Fixed",
+    maxHeight: "Maximum height (px)", maxHeightDesc: "Automatic height stops here and the rows scroll inside the chart. 0 = no limit.",
+    alwaysHBar: "Always show the horizontal scrollbar", alwaysHBarDesc: "When the timeline is wider than the chart. Off: shown while the pointer is over the chart.",
+    shiftWheel: "Shift + wheel scrolls sideways", dragPan: "Drag the empty timeline to scroll sideways",
+    keepScroll: "Remember scroll positions", keepScrollDesc: "Each chart reopens where you left it.",
+    pinNames: "Keep the task name column in place", pinNamesDesc: "The names (and the information columns) stay on the left while the timeline scrolls.",
     design: "Design", theme: "Design preset", themeDesc: "Obsidian standard follows your Obsidian theme (light, dark, Minimal...).",
     colors: "Custom colours", colorsDesc: "Leave a colour empty to use the preset's colour.", reset: "Reset",
     c_bg: "Background", c_headerBg: "Header background", c_text: "Text", c_plan: "Planned bar", c_actual: "Actual bar", c_progress: "Progress bar",
@@ -107,6 +123,14 @@ const L = {
     simple: "シンプル", standard: "標準", custom: "カスタム", tbButtons: "カスタムモードで表示するボタン",
     legend: "凡例", legendDesc: "ツールバーの下に凡例を表示します。チャートごとに切り替えることもできます。", legendAuto: "自動（シンプルモードでは非表示）", show: "表示", hide: "非表示",
     sticky: "ツールバーを固定", stickyDesc: "ノートをスクロールしてもツールバーを上部に表示し続けます。",
+    scrolling: "高さとスクロール", scrollingDesc: "全チャートの初期値です。チャートごとに「⋯」→「高さとスクロールの設定」または YAML の height・maxHeight で変更できます。",
+    heightMode: "高さ設定モード", heightModeDesc: "自動調整：表示中の行数に合わせた高さ。固定：YAML の height（なければ 520px）。チャート下端をドラッグするとそのチャートは固定になります。",
+    hmAuto: "自動調整", hmFixed: "固定",
+    maxHeight: "最大高さ（px）", maxHeightDesc: "自動調整はこの高さまで。超えるとチャート内で縦スクロールします。0 で制限なし。",
+    alwaysHBar: "横スクロールバーを常に表示", alwaysHBarDesc: "時間軸がチャートの幅より長いとき。オフにするとチャートにポインターを乗せたときだけ表示します。",
+    shiftWheel: "Shift＋ホイールで横移動", dragPan: "空白部分のドラッグで横移動",
+    keepScroll: "スクロール位置を保存", keepScrollDesc: "チャートごとに前回のスクロール位置で開きます。",
+    pinNames: "タスク名列を固定", pinNamesDesc: "横スクロールしてもタスク名（とタスク情報の列）を左に表示し続けます。",
     design: "デザイン", theme: "デザインプリセット", themeDesc: "「Obsidian標準」はObsidianのテーマ（ライト・ダーク・Minimalなど）に追従します。",
     colors: "カスタム配色", colorsDesc: "空欄の色はプリセットの色を使います。", reset: "リセット",
     c_bg: "背景色", c_headerBg: "ヘッダー背景色", c_text: "文字色", c_plan: "予定バーの色", c_actual: "実績バーの色", c_progress: "進捗バーの色",
@@ -190,6 +214,30 @@ export class GanttSettingTab extends PluginSettingTab {
     new Setting(el).setName(s("sticky")).setDesc(s("stickyDesc")).addToggle((tg) => tg
       .setValue(!!st.stickyToolbar)
       .onChange((v) => save({ stickyToolbar: v })));
+
+    // ---- height and scrolling (Enhanced) ----
+    new Setting(el).setName(s("scrolling")).setDesc(s("scrollingDesc")).setHeading();
+    new Setting(el).setName(s("heightMode")).setDesc(s("heightModeDesc")).addDropdown((d) => d
+      .addOptions({ auto: s("hmAuto"), fixed: s("hmFixed") })
+      .setValue(st.heightMode === "fixed" ? "fixed" : "auto")
+      .onChange((v) => save({ heightMode: v })));
+    new Setting(el).setName(s("maxHeight")).setDesc(s("maxHeightDesc")).addText((tx) => {
+      tx.inputEl.type = "number";
+      tx.inputEl.min = "0";
+      tx.inputEl.step = "20";
+      tx.setValue(String(st.maxHeight ?? 600));
+      tx.inputEl.addEventListener("change", () => {
+        const n = Math.round(Number(tx.getValue()));
+        const v = Number.isFinite(n) && n > 0 ? Math.min(4000, Math.max(160, n)) : 0;
+        tx.setValue(String(v));
+        save({ maxHeight: v });
+      });
+    }).addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip(s("reset")).onClick(() => save({ maxHeight: DEFAULT_SETTINGS.maxHeight }, { redisplay: true })));
+    for (const key of ["alwaysHBar", "shiftWheel", "dragPan", "keepScroll", "pinNames"]) {
+      const set = new Setting(el).setName(s(key));
+      if (L.en[`${key}Desc`]) set.setDesc(s(`${key}Desc`));
+      set.addToggle((tg) => tg.setValue(st[key] !== false).onChange((v) => save({ [key]: v })));
+    }
 
     // ---- design ----
     new Setting(el).setName(s("design")).setHeading();
