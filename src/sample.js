@@ -47,15 +47,14 @@ export function blankYaml(today = localToday()) {
 
 // ---- Enhanced: schedules with times (scale: hour) ---------------------------------------------------------------------
 const at = (day, n, hhmm) => `"${iso(new Date(+day + n * DAY))} ${hhmm}"`;
+// The tick interval, working hours and lunch break are left to the plugin settings (Settings → Hour scale) and the
+// chart's clock button, so they follow what the reader set there; the comment shows how to fix them in the YAML.
 const HOURS_HEAD = (title, extra = []) => [
   `title: ${title}`,
   "scale: hour",
-  "timeStep: 30m",
-  "workingHours:",
-  '  start: "08:00"',
-  '  end: "18:00"',
-  "  breaks:",
-  '    - ["12:00", "13:00"]',
+  `# ${t("smp.hoursHint")}`,
+  '# timeStep: 30m',
+  '# workingHours: { start: "08:00", end: "18:00", breaks: [["12:00", "13:00"]] }',
   ...extra,
   "rows:",
 ];
@@ -83,7 +82,7 @@ export function dayScheduleYaml(today = localToday()) {
 // are hidden (compressed); an overnight endurance test shows how work across the night still appears.
 export function daysScheduleYaml(today = localToday(), days = 3) {
   const n = Math.max(1, Math.min(31, Math.round(days)));
-  const lines = HOURS_HEAD(t("smp.daysTitle"), ["  hideNonWorkingHours: true"]);
+  const lines = HOURS_HEAD(t("smp.daysTitle"), ["workingHours:", "  hideNonWorkingHours: true"]);
   const day = (i) => [`  - label: ${t("smp.dayN", { n: i + 1 })}`, "    children:"];
   const task = (label, plan, extra = []) => [`      - label: ${label}`, `        plan: [${plan}]`, ...extra.map((x) => `        ${x}`)];
   // First day: preparation and a function check. Middle days: evaluation, and an endurance test running overnight into

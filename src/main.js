@@ -152,7 +152,8 @@ class GanttBlock extends MarkdownRenderChild {
     this.closePopover();
     // Moving the block resets its scroll positions: take them along.
     const sc = this.lastDraw?.scroller;
-    const keep = sc?.isConnected ? { left: sc.scrollLeft, top: sc.scrollTop, info: this.lastDraw.infoX?.() ?? 0 } : null;
+    const at = sc?.isConnected ? this.lastDraw.leftTime?.() : undefined;
+    const keep = sc?.isConnected ? { left: sc.scrollLeft, top: sc.scrollTop, info: this.lastDraw.infoX?.() ?? 0, ...(Number.isFinite(at) ? { t: at } : {}) } : null;
     if (on) {
       const ph = createDiv({ cls: "epq-gantt-placeholder" });
       ph.style.height = `${block.offsetHeight}px`;
@@ -323,6 +324,8 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   setTimeOption(patch) {
+    // A new tick interval means a new zoom (each tick is a fixed width): forget a "fit all" zoom, which would hide it.
+    if ("step" in patch && this.state.scale === "hour" && this.state.ppd) { this.state.ppd = null; this.view({ ppd: null }); }
     const cur = { ...(this.view().time ?? {}) };
     for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete cur[k]; else cur[k] = v; }
     this.view({ time: Object.keys(cur).length ? cur : undefined });
@@ -330,43 +333,77 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   openTimeSettings(anchor) {
-    this.openPopover(anchor ?? this.btn?.time ?? { x: 100, y: 100 }, "is-time", (p) => {
-      const cfg = this.timeConfig();
-      p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("tm.title") });
-      const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
-      const select = (label, items, value, onChange) => {
-        const sel = field(label).createEl("select");
-        for (const [v, text] of items) sel.createEl("option", { value: String(v), text });
-        sel.value = String(value);
-        sel.addEventListener("change", () => onChange(sel.value));
-        return sel;
+    this.openPopover(anchor ?? this.btn?.time ?? { x: 100, y: 100 }, "is-time", (p) => this.fillTimeSettings(p));
+  }
+
+  // The time settings popover's contents; rebuilt after each change, so what can't apply right now is disabled.
+  fillTimeSettings(p) {
+    p.empty();
+    const cfg = this.timeConfig();
+    const set = (patch) => {
+      this.setTimeOption(patch);
+      if (this.popover === p) this.fillTimeSettings(p);
+    };
+    p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("tm.title") });
+    const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
+    const select = (label, items, value, onChange) => {
+      const sel = field(label).createEl("select", { attr: { "aria-label": label } });
+      for (const [v, text] of items) sel.createEl("option", { value: String(v), text });
+      sel.value = String(value);
+      sel.addEventListener("change", () => onChange(sel.value));
+      return sel;
+    };
+    select(t("tm.step"), TIME_STEP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.step, (v) => set({ step: Number(v) }));
+    select(t("tm.snap"), SNAP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.snap, (v) => set({ snap: Number(v) }));
+    select(t("tm.nonWorking"), [["normal", t("tm.normal")], ["shade", t("tm.shade")], ["hide", t("tm.hide")]], cfg.nonWorking, (v) => set({ nonWorking: v }));
+    const pair = (label, a, b, onChange) => {
+      const r = field(label);
+      const x = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.start")}` } });
+      r.createSpan({ text: "–" });
+      const y = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.end")}` } });
+      x.value = a == null ? "" : clockText(a);
+      y.value = b == null ? "" : clockText(b);
+      // Applied as soon as a time is complete (change) without rebuilding the popover, which would take the focus
+      // away mid-typing; an impossible range is only reported when the field is left or Enter is pressed.
+      let last = `${x.value}|${y.value}`;
+      const go = (commit) => {
+        const now = `${x.value}|${y.value}`;
+        if (now === last) return;
+        if (onChange(parseClock(x.value), parseClock(y.value), commit)) last = now;
       };
-      select(t("tm.step"), TIME_STEP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.step, (v) => this.setTimeOption({ step: Number(v) }));
-      select(t("tm.snap"), SNAP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.snap, (v) => this.setTimeOption({ snap: Number(v) }));
-      select(t("tm.nonWorking"), [["normal", t("tm.normal")], ["shade", t("tm.shade")], ["hide", t("tm.hide")]], cfg.nonWorking, (v) => this.setTimeOption({ nonWorking: v }));
-      const pair = (label, a, b, onChange) => {
-        const r = field(label);
-        const x = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.start")}` } });
-        r.createSpan({ text: "–" });
-        const y = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.end")}` } });
-        x.value = a == null ? "" : clockText(a);
-        y.value = b == null ? "" : clockText(b);
-        const go = () => onChange(parseClock(x.value), parseClock(y.value));
-        x.addEventListener("change", go);
-        y.addEventListener("change", go);
-      };
-      pair(t("tm.work"), cfg.work.start, cfg.work.end, (a, b) => { if (a != null && b != null && b > a) this.setTimeOption({ work: { start: a, end: b } }); });
-      pair(t("tm.break"), cfg.breaks[0]?.[0], cfg.breaks[0]?.[1], (a, b) => this.setTimeOption({ breaks: a != null && b != null && b > a ? [[a, b], ...cfg.breaks.slice(1)] : cfg.breaks.slice(1) }));
-      const check = (label, value, key) => {
-        const r = field(label);
-        const c = r.createEl("input", { type: "checkbox", attr: { "aria-label": label } });
-        c.checked = !!value;
-        c.addEventListener("change", () => this.setTimeOption({ [key]: c.checked }));
-      };
-      check(t("tm.showBreaks"), cfg.showBreaks, "showBreaks");
-      check(t("tm.hideOffDays"), cfg.hideOffDays, "hideOffDays");
-      p.createDiv({ cls: "epq-time-note", text: t("tm.note") });
-      p.createEl("button", { cls: "epq-pop-wide", text: t("tm.defaults") }).addEventListener("click", () => { this.closePopover(); this.view({ time: undefined }); this.draw(); });
+      for (const el of [x, y]) {
+        el.addEventListener("change", () => go(false));
+        el.addEventListener("blur", () => go(true));
+        el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(true); } });
+      }
+    };
+    const bad = (commit) => { if (commit) new Notice(t("tm.badRange")); return false; };
+    pair(t("tm.work"), cfg.work.start, cfg.work.end, (a, b, commit) => {
+      if (a != null && b != null && b > a) { this.setTimeOption({ work: { start: a, end: b } }); return true; }
+      return bad(commit);
+    });
+    pair(t("tm.break"), cfg.breaks[0]?.[0], cfg.breaks[0]?.[1], (a, b, commit) => {
+      const rest = cfg.breaks.slice(1);
+      if (a == null && b == null) { this.setTimeOption({ breaks: rest }); return true; } // both cleared: no lunch break
+      if (a != null && b != null && b > a) { this.setTimeOption({ breaks: [[a, b], ...rest] }); return true; }
+      return bad(commit);
+    });
+    const check = (label, value, key, enabled = true, hint = "") => {
+      const r = field(label);
+      const c = r.createEl("input", { type: "checkbox", attr: { "aria-label": label } });
+      c.checked = !!value;
+      c.disabled = !enabled;
+      if (hint) { r.title = hint; r.toggleClass("is-disabled", !enabled); }
+      c.addEventListener("change", () => set({ [key]: c.checked }));
+    };
+    check(t("tm.showBreaks"), cfg.showBreaks, "showBreaks", cfg.breaks.length > 0, cfg.breaks.length ? "" : t("tm.noBreak"));
+    check(t("tm.hideOffDays"), cfg.hideOffDays, "hideOffDays", cfg.nonWorking === "hide", cfg.nonWorking === "hide" ? "" : t("tm.offDaysHint"));
+    p.createDiv({ cls: "epq-time-note", text: `${t(`tm.about.${cfg.nonWorking}`)} ${t("tm.note")}` });
+    p.createEl("button", { cls: "epq-pop-wide", text: t("tm.defaults") }).addEventListener("click", () => {
+      this.closePopover();
+      if (this.state.ppd) { this.state.ppd = null; this.view({ ppd: null }); }
+      this.view({ time: undefined });
+      this.draw();
     });
   }
 
@@ -543,8 +580,8 @@ class GanttBlock extends MarkdownRenderChild {
         alwaysHBar: st.alwaysHBar !== false,
         onInfoResize: (w, final) => this.setInfoWidth(w, final),
         onWidthChange: () => { clearTimeout(this.widthTimer); this.widthTimer = window.setTimeout(() => this.draw(), 120); },
-        onScroll: (left, top, info) => {
-          this.scrollPos = { left, top, info };
+        onScroll: (left, top, info, at) => {
+          this.scrollPos = Number.isFinite(at) ? { left, top, info, t: at } : { left, top, info };
           if (st.keepScroll !== false) this.view({ scroll: this.scrollPos });
         },
         onSelect: (id) => { this.selectedId = id; },

@@ -537,6 +537,7 @@ text.epq-holiday-text.epq-day-company { fill: color-mix(in srgb, var(--oge-sun-f
 .epq-gantt-popover.is-layout .epq-qe-label { min-width: 92px; }
 .epq-gantt-popover.is-layout input[type="number"] { width: 90px; }
 .epq-gantt-popover.is-time { width: 330px; }
+.epq-gantt-popover.is-time .epq-qe-row.is-disabled { opacity: .5; }
 .epq-gantt-popover.is-time .epq-qe-label { min-width: 92px; }
 .epq-time-note { font-size: 11px; color: var(--og-fg-2); margin: 6px 2px 2px; max-width: 280px; }
 .epq-qe-dur { display: flex; gap: 6px; align-items: center; }

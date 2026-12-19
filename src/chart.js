@@ -346,7 +346,11 @@ export function drawChart(host, ctx) {
   // What was on screen before this redraw: keep it (an edit, a fold, a new column must not jump the view).
   const old = host.querySelector(".epq-chart");
   const oldInfo = old ? parseFloat(old.firstElementChild?.style.getPropertyValue("--epq-info-x")) || 0 : 0;
-  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday && ctx.centerTime == null ? { left: old.scrollLeft, top: old.scrollTop, info: oldInfo } : null;
+  // Kept as the moment at the timeline's left edge (t), not as pixels: a changed axis (hour settings, compressed
+  // time, an earlier task, a fold) must still show the same dates, not whatever now lies at the old pixel offset.
+  const oldAxis = old ? host.__epqAxis : null;
+  const oldT = oldAxis?.time ? oldAxis.time(old.scrollLeft - (host.__epqBase ?? 0)) : undefined;
+  const keep = ctx.scroll ? ctx.scroll : old && !ctx.scrollToToday && ctx.centerTime == null ? { left: old.scrollLeft, top: old.scrollTop, info: oldInfo, t: oldT } : null;
   const keepTop = ctx.scroll?.top ?? (old ? old.scrollTop : 0);
   host.__epqDispose?.();
   host.textContent = "";
@@ -633,7 +637,8 @@ export function drawChart(host, ctx) {
   const disposers = [];
   const win = host.ownerDocument.defaultView ?? window;
   const doc = host.ownerDocument;
-  const report = () => ctx.onScroll?.(scroller.scrollLeft, scroller.scrollTop, infoX);
+  const leftTime = () => axis.time?.(scroller.scrollLeft - base);
+  const report = () => ctx.onScroll?.(scroller.scrollLeft, scroller.scrollTop, infoX, leftTime());
 
   // Horizontal scrollbars of our own: always visible when there is something to scroll (overlay scrollbars and
   // theme colours can hide the native ones), right under the last row, one per pane.
@@ -810,7 +815,7 @@ export function drawChart(host, ctx) {
   // in the middle (the hour scale: the first task, when "now" is on another day).
   const apply = () => {
     if (keep) {
-      scroller.scrollLeft = keep.left;
+      scroller.scrollLeft = Number.isFinite(keep.t) ? Math.round(axis.x(keep.t) + base) : keep.left;
       scroller.scrollTop = keep.top;
     } else {
       const view = timelineView();
@@ -849,6 +854,8 @@ export function drawChart(host, ctx) {
     ro.observe(scroller);
     disposers.push(() => ro.disconnect());
   }
+  host.__epqAxis = axis;
+  host.__epqBase = base;
   host.__epqDispose = () => { for (const f of disposers.splice(0)) f(); host.__epqDispose = null; };
-  return { scroller, axis, detailW: infoW, fullDetailW: detailW, nameW, leftW, rowH: ROW, pinned: pane.pinned, hostW, timelineView, infoX: () => infoX, dispose: host.__epqDispose };
+  return { scroller, axis, detailW: infoW, fullDetailW: detailW, nameW, leftW, rowH: ROW, pinned: pane.pinned, hostW, timelineView, infoX: () => infoX, leftTime, dispose: host.__epqDispose };
 }
