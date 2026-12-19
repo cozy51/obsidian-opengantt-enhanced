@@ -567,6 +567,85 @@ await test("hour scale: add task, full screen, fit all, export and print", async
   await page.close();
 });
 
+await test("hour settings: switching hidden/shaded/normal keeps the same time in view; reload too", async () => {
+  const page = await open({ lang: "ja", note: HNOTE, data: { nonWorking: "hide" } });
+  const leftTime = () => page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.leftTime());
+  const firstBarVisible = () => page.evaluate(() => {
+    const b = [...window.__plugin.blocks][0].lastDraw;
+    const r = document.querySelector('.epq-gantt-block rect.epq-bar-plan[data-task="r.0"]').getBoundingClientRect();
+    const s = b.scroller.getBoundingClientRect();
+    return r.right > s.left + b.leftW && r.left < s.right;
+  });
+  const t0 = await leftTime();
+  assert.ok(await firstBarVisible());
+  await hourBlock(page).locator(".epq-time-btn").click();
+  for (const mode of ["shade", "normal", "hide", "shade"]) {
+    await page.locator(".is-time select").nth(2).selectOption(mode);
+    await settle(page);
+    assert.ok(Math.abs((await leftTime()) - t0) < 60000, `${mode}: same moment at the left edge`);
+    assert.ok(await firstBarVisible(), `${mode}: the tasks are still in view`);
+  }
+  await page.waitForTimeout(1700);
+  await page.evaluate(() => window.__draw()); // reopen the note
+  await settle(page);
+  assert.ok(Math.abs((await leftTime()) - t0) < 60000, "reopened at the same moment");
+  await page.close();
+});
+
+await test("hour settings: tick interval works after fit-all; controls that can't apply are disabled; typing keeps focus", async () => {
+  const page = await open({ lang: "ja", note: HNOTE });
+  await page.evaluate(() => [...window.__plugin.blocks][0].fitAll());
+  await settle(page);
+  assert.notEqual((await hourAxis(page)).pph, 56);
+  await hourBlock(page).locator(".epq-time-btn").click();
+  await page.locator(".is-time select").nth(0).selectOption("60");
+  await settle(page);
+  assert.equal((await hourAxis(page)).pph, 28, "60-minute ticks, 28 px each");
+  // days off can only be squeezed out of a compressed axis
+  const offDays = page.locator('.is-time input[type=checkbox]').nth(1);
+  assert.ok(await offDays.isDisabled());
+  await page.locator(".is-time select").nth(2).selectOption("hide");
+  await settle(page);
+  assert.ok(await page.locator('.is-time input[type=checkbox]').nth(1).isEnabled(), "enabled once compressed");
+  assert.match(await page.locator(".is-time .epq-time-note").innerText(), /稼働時間だけ/);
+  // typing a working-hours start: applied, and the field keeps the focus for the minutes
+  const start = page.locator(".is-time input[type=time]").nth(0);
+  await start.focus();
+  await start.fill("09:00");
+  await start.dispatchEvent("change");
+  await settle(page);
+  assert.equal(await page.evaluate(() => [...window.__plugin.blocks][0].timeConfig().work.start), 540);
+  assert.ok(await start.evaluate((el) => el === document.activeElement), "still typing in the same field");
+  // an impossible range is refused when the field is left
+  await start.fill("19:00");
+  await start.dispatchEvent("change");
+  await start.blur();
+  await settle(page);
+  assert.equal(await page.evaluate(() => [...window.__plugin.blocks][0].timeConfig().work.start), 540);
+  assert.ok((await page.evaluate(() => window.__notices)).some((n) => /終了時刻/.test(n)));
+  assert.equal(await note(page), HNOTE, "nothing written to the note");
+  await page.close();
+});
+
+await test("hour settings: the templates follow the settings screen's working hours and ticks", async () => {
+  const page = await open({ lang: "ja" });
+  await page.evaluate(async () => {
+    const p = window.__plugin;
+    let lines = window.__note.split("\n");
+    let cursor = { line: lines.length - 1, ch: lines.at(-1).length };
+    const editor = { getCursor: () => cursor, getLine: (n) => lines[n], setCursor: (c) => { cursor = c; }, replaceRange(text, at) { const l = lines[at.line]; lines.splice(at.line, 1, ...(l.slice(0, at.ch) + text + l.slice(at.ch)).split("\n")); } };
+    p.commands["insert-day-schedule"].editorCallback(editor);
+    await p.app.vault.process(null, () => lines.join("\n"));
+  });
+  await page.waitForFunction(() => document.querySelectorAll(".epq-gantt-block.is-hour-scale").length === 1);
+  const cfg = () => page.evaluate(() => { const b = [...window.__plugin.blocks].find((x) => x.state.scale === "hour"); const c = b.timeConfig(); return { step: c.step, start: c.work.start, end: c.work.end, pph: b.lastDraw.axis.pph }; });
+  assert.deepEqual(await cfg(), { step: 30, start: 480, end: 1080, pph: 56 });
+  await page.evaluate(() => { Object.assign(window.__plugin.state, { workStart: "09:00", workEnd: "17:30", timeStep: 15 }); window.__plugin.refreshAll(); });
+  await settle(page);
+  assert.deepEqual(await cfg(), { step: 15, start: 540, end: 1050, pph: 112 });
+  await page.close();
+});
+
 await test("commands insert the 1-day and 3-day schedules, which render on the hour scale", async () => {
   const page = await open({ lang: "ja" });
   await page.evaluate(async () => {
@@ -762,14 +841,15 @@ await test("Shift+wheel, touchpad swipe and dragging the empty timeline scroll s
   const bar = page.locator('rect.is-draggable[data-task="r.0"]');
   await bar.evaluate((el) => { el.closest(".epq-chart").scrollLeft = Math.max(0, Number(el.getAttribute("x")) - 40); });
   const bb = await bar.boundingBox();
-  const lx = (await geom(page)).left;
+  const lt = await page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.leftTime());
   await page.mouse.move(bb.x + 60, bb.y + bb.height / 2);
   await page.mouse.down();
   await page.mouse.move(bb.x + 70, bb.y + bb.height / 2, { steps: 2 });
   await page.mouse.move(bb.x + 60 + 28 * 3 + 3, bb.y + bb.height / 2, { steps: 5 });
   await page.mouse.up();
   await page.waitForFunction(() => window.__note.includes("plan: [2026-12-04, 4d]") && !window.__note.includes("plan: [2026-12-01, 4d]"));
-  assert.ok(Math.abs((await geom(page)).left - lx) < 2, "the view stayed");
+  // the same dates stay in view (the axis itself may start later now that the earliest task moved)
+  assert.ok(Math.abs((await page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.leftTime())) - lt) < 3600000, "the view stayed");
   await page.close();
 });
 
