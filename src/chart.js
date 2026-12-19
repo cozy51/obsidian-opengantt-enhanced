@@ -63,7 +63,7 @@ function enableHeaderDrag(inner, cells, ctx, extentH) {
 
   for (const c of cells) {
     c.el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.pointerType === "touch" || e.target.closest?.(".epq-resize")) return;
+      if (e.button !== 0 || e.pointerType === "touch" || e.target.closest?.(".epq-resize, .epq-hbtn")) return;
       drag = { id: c.id, el: c.el, startX: e.clientX, active: false, slot: 0 };
       c.el.setPointerCapture?.(e.pointerId);
     });
@@ -83,6 +83,24 @@ function enableHeaderDrag(inner, cells, ctx, extentH) {
     c.el.addEventListener("pointerup", (e) => { if (!e.target.closest?.(".epq-resize")) end(true); });
     c.el.addEventListener("pointercancel", () => end(false));
   }
+}
+
+// Enhanced: a small icon button in a header cell (hide this column, hide or show the table). Its clicks never reach
+// the cell (no sorting, no column drag).
+const ICONS = {
+  eyeOff: '<path d="M9.9 4.2A9 9 0 0 1 12 4c7 0 10 8 10 8a13 13 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="m2 2 20 20"/>',
+  hide: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>',
+  show: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+};
+function headerButton(cell, icon, title, onClick, cls = "") {
+  const b = html("button", `epq-hbtn${cls ? ` ${cls}` : ""}`, cell);
+  b.type = "button";
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg>`;
+  for (const ev of ["pointerdown", "pointerup", "dblclick", "contextmenu"]) b.addEventListener(ev, (e) => e.stopPropagation());
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
+  return b;
 }
 
 // A thin grip on the right edge of a header cell. Drag to resize, double-click to go back to automatic width.
@@ -388,7 +406,12 @@ export function drawChart(host, ctx) {
   nh.classList.toggle("is-sorted", ctx.sort?.id === "name");
   if (ctx.onHeaderClick) {
     nh.classList.add("is-sortable");
-    nh.addEventListener("click", (e) => { if (!e.target.closest(".epq-resize")) ctx.onHeaderClick("name"); });
+    nh.addEventListener("click", (e) => { if (!e.target.closest(".epq-resize, .epq-hbtn")) ctx.onHeaderClick("name"); });
+  }
+  // One click hides the whole table (only names stay) or brings it back.
+  if (ctx.onTableToggle && ctx.tableState) {
+    const st = ctx.tableState; // "hide": columns shown; "show": table hidden; "choose": no column chosen
+    headerButton(nh, st === "hide" ? "hide" : "show", tr(`tip.tbl.${st}`), () => ctx.onTableToggle(), `epq-tbl-toggle is-${st}`);
   }
   addResizeGrip(nh, "name", nameW, WIDTH_LIMITS.name, ctx);
   const headCells = [];
@@ -408,6 +431,7 @@ export function drawChart(host, ctx) {
         e.preventDefault();
         ctx.onHeaderMenu(e, col);
       });
+      if (ctx.onHideColumn) headerButton(c, "eyeOff", tr("tip.hideCol", { label: col.label }), () => ctx.onHideColumn(col.id), "epq-col-hide");
       addResizeGrip(c, col.id, col.width, WIDTH_LIMITS.column, ctx);
       headCells.push({ id: col.id, el: c });
     }

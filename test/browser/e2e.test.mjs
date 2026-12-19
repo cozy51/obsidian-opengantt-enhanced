@@ -1101,6 +1101,50 @@ await test("free time: the meeting template shows when everyone is free; the clo
   await page.close();
 });
 
+await test("columns: hide one from its header, hide or show the whole table from the name header, without a menu", async () => {
+  const page = await open({ note: chartNote(3), lang: "ja" });
+  await settle(page);
+  const state = () => page.evaluate(() => {
+    const b = [...window.__plugin.blocks][0];
+    return { cols: [...b.hostEl.querySelectorAll(".epq-hcol")].map((c) => c.dataset.col), table: b.showTable, sort: b.sort ?? null, menu: !!document.querySelector(".menu"), panel: !!document.querySelector(".epq-gantt-popover.is-columns") };
+  });
+  const before = await state();
+  assert.ok(before.cols.length >= 2, JSON.stringify(before));
+  const victim = before.cols[1];
+  // the eye button shows on hover and hides that column only; no sort, no menu
+  const cell = page.locator(`.epq-hcol[data-col="${victim}"]`);
+  const eye = cell.locator(".epq-col-hide");
+  assert.equal(await eye.evaluate((el) => getComputedStyle(el).opacity), "0", "hidden until hovered");
+  await cell.hover();
+  await page.waitForTimeout(250); // fade-in
+  assert.equal(await eye.evaluate((el) => getComputedStyle(el).opacity), "1");
+  assert.match(await eye.getAttribute("title"), /列を非表示$/);
+  await eye.click();
+  await settle(page);
+  const one = await state();
+  assert.deepEqual(one.cols, before.cols.filter((c) => c !== victim));
+  assert.equal(one.sort, null);
+  assert.equal(one.menu || one.panel, false);
+  const key = await blockOf(page, 0);
+  assert.ok(!(await page.evaluate((k) => window.__plugin.views[k].layout.shown, key)).includes(victim), "saved for the chart");
+  // the name header button: hide the table, then bring it back; clicking it doesn't sort by name
+  await page.locator(".epq-nh .epq-tbl-toggle").click();
+  await settle(page);
+  const hidden = await state();
+  assert.deepEqual([hidden.cols.length, hidden.table, hidden.sort], [0, false, null]);
+  assert.match(await page.locator(".epq-nh .epq-tbl-toggle").getAttribute("title"), /表の列を表示/);
+  await page.locator(".epq-nh .epq-tbl-toggle").click();
+  await settle(page);
+  assert.deepEqual((await state()).cols, one.cols);
+  // every column hidden one by one: the button opens the column list
+  for (const id of one.cols) { await page.locator(`.epq-hcol[data-col="${id}"]`).hover(); await page.locator(`.epq-hcol[data-col="${id}"] .epq-col-hide`).click(); await settle(page); }
+  assert.equal((await state()).cols.length, 0);
+  await page.locator(".epq-nh .epq-tbl-toggle").click();
+  await page.waitForSelector(".epq-gantt-popover.is-columns");
+  assert.equal(await note(page), await page.evaluate(() => window.__initialNote), "the note is not touched");
+  await page.close();
+});
+
 await browser.close();
 if (errors.length) { console.error("page errors:\n  " + [...new Set(errors)].join("\n  ")); process.exitCode = 1; }
 console.log(`e2e: ${passed} passed${process.exitCode ? ", with failures" : ""}`);

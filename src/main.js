@@ -613,6 +613,9 @@ class GanttBlock extends MarkdownRenderChild {
         onToggle: (id) => this.toggleTask(id),
         onReorder: (id, slot) => this.reorderVisible(id, slot),
         onHeaderMenu: (e, col) => this.headerMenu(e, col),
+        onHideColumn: (id) => this.setShown(id, false),
+        onTableToggle: () => this.quickTable(),
+        tableState: !this.showTable ? "show" : visibleColumns(this.available, this.layout).length ? "hide" : "choose",
         onHeaderClick: (id) => this.cycleSort(id),
         onResize: (id, px, final) => this.setWidth(id, px, final),
         onResetWidth: (id) => this.resetWidth(id),
@@ -896,6 +899,12 @@ class GanttBlock extends MarkdownRenderChild {
   toggleTable() {
     this.showTable = !this.showTable;
     this.applyLayout();
+  }
+
+  // The button in the name header: hide the table, bring it back, or (no column chosen) open the column list.
+  quickTable() {
+    if (this.showTable && !visibleColumns(this.available, this.layout).length) { this.openColumns(); return; }
+    this.toggleTable();
   }
 
   setShown(id, on) {
