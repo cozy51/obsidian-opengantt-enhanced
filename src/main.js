@@ -17,6 +17,7 @@ import { t, fmtDate, setLocale, resolveLocale } from "./i18n.js";
 import { holidayMap, parseCompanyHolidays } from "./holidays.js";
 import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
 import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
+import { sampleYaml, blankYaml, fence, blockForCursor } from "./sample.js";
 import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting } from "./settings.js";
 
 const SCALES = ["day", "week", "month", "year"];
@@ -1689,6 +1690,8 @@ export default class EpqGanttPlugin extends Plugin {
       }
     }
 
+    this.addCommands();
+
     // Follow Obsidian: theme switches (light/dark, Minimal settings) and file renames.
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshAll()));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.renameViews(oldPath, file.path)));
@@ -1703,6 +1706,42 @@ export default class EpqGanttPlugin extends Plugin {
     for (const b of [...this.blocks]) { b.collapseExpanded(); b.closePopover(); b.disposePrintFrame(); }
     document.getElementById("oge-themes")?.remove();
     document.getElementById("oge-custom-css")?.remove();
+  }
+
+  // Commands (palette and "/" slash commands) to start a chart without writing YAML by hand.
+  addCommands() {
+    this.addCommand({ id: "insert-sample", name: t("cmd.insertSample"), editorCallback: (editor) => this.insertBlock(editor, sampleYaml()) });
+    this.addCommand({ id: "insert-empty", name: t("cmd.insertBlank"), editorCallback: (editor) => this.insertBlock(editor, blankYaml()) });
+    this.addCommand({ id: "new-sample-note", name: t("cmd.newSampleNote"), callback: () => this.createSampleNote() });
+  }
+
+  // ```gantt, unless the original OpenGantt would draw that instead.
+  fenceLang() {
+    return this.claimed.includes("gantt") && !this.originalEnabled() ? "gantt" : "gantt-enhanced";
+  }
+
+  insertBlock(editor, yaml) {
+    const cur = editor.getCursor();
+    const line = editor.getLine(cur.line);
+    const text = blockForCursor(fence(yaml, this.fenceLang()), line.slice(0, cur.ch), line.slice(cur.ch));
+    editor.replaceRange(text, cur);
+    const lines = text.split("\n");
+    editor.setCursor({ line: cur.line + lines.length - 1, ch: lines.length > 1 ? lines.at(-1).length : cur.ch + text.length });
+  }
+
+  async createSampleNote() {
+    const vault = this.app.vault;
+    const parent = this.app.fileManager?.getNewFileParent?.(this.app.workspace.getActiveFile()?.path ?? "");
+    const dir = parent && !parent.isRoot?.() ? parent.path + "/" : "";
+    const base = t("n.sampleNoteName").replace(/[\\/:*?"<>|#^[\]]/g, "");
+    let path = normalizePath(`${dir}${base}.md`);
+    for (let n = 2; vault.getAbstractFileByPath(path); n++) path = normalizePath(`${dir}${base} ${n}.md`);
+    try {
+      const file = await vault.create(path, fence(sampleYaml(), this.fenceLang()));
+      await this.app.workspace.getLeaf(true).openFile(file);
+    } catch (e) {
+      new Notice(t("err.prefix", { msg: e?.message ?? String(e) }));
+    }
   }
 
   originalEnabled() {

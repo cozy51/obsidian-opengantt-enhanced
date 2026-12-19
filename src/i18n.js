@@ -120,6 +120,15 @@ const en = {
   "n.conflictOriginal": "OpenGantt Enhanced: the original OpenGantt plugin is also enabled. Both draw ```gantt blocks; disable one of them (or use ```gantt-enhanced).",
   "n.viewReset": "View settings for this chart were reset.",
   "n.copied": "Copied the YAML.", "n.copyFailed": "Couldn't copy.",
+
+  // commands and samples (sample labels go into YAML values, so avoid ":" and "#")
+  "cmd.insertSample": "Insert sample Gantt chart",
+  "cmd.insertBlank": "Insert empty Gantt chart",
+  "cmd.newSampleNote": "Create new note with sample Gantt chart",
+  "n.sampleNoteName": "Gantt sample",
+  "smp.title": "Project plan (sample)", "smp.design": "Design", "smp.research": "Research", "smp.spec": "Write spec",
+  "smp.review": "Review", "smp.build": "Build", "smp.tag": "dev", "smp.test": "Test", "smp.release": "Release",
+  "smp.task1": "Task 1",
   "err.yaml": "YAML problem - {msg}", "err.noRows": "no rows found. Put tasks under rows:", "err.draw": "could not draw the chart - {msg}",
   "err.prefix": "Gantt: {msg}",
   "err.print": "Gantt: could not prepare the print layout - {msg}",
@@ -263,6 +272,15 @@ const ja = {
   "n.conflictOriginal": "OpenGantt Enhanced: オリジナルの OpenGantt プラグインも有効です。どちらも ```gantt ブロックを描画するため、どちらかを無効にしてください（または ```gantt-enhanced を使用）。",
   "n.viewReset": "このチャートの表示設定をリセットしました。",
   "n.copied": "YAMLをコピーしました。", "n.copyFailed": "コピーできませんでした。",
+
+  // コマンドとサンプル（サンプルの名前は YAML の値になるので「:」「#」を使わない）
+  "cmd.insertSample": "ガントチャートのサンプルを挿入",
+  "cmd.insertBlank": "空のガントチャートを挿入",
+  "cmd.newSampleNote": "サンプルのガントチャートで新規ノートを作成",
+  "n.sampleNoteName": "ガントチャートのサンプル",
+  "smp.title": "プロジェクト計画（サンプル）", "smp.design": "設計", "smp.research": "調査", "smp.spec": "仕様書作成",
+  "smp.review": "レビュー", "smp.build": "実装", "smp.tag": "開発", "smp.test": "テスト", "smp.release": "リリース",
+  "smp.task1": "タスク1",
   "err.yaml": "YAMLの記述に問題があります - {msg}", "err.noRows": "タスクがありません。rows: の下にタスクを記述してください", "err.draw": "チャートを描画できませんでした - {msg}",
   "err.prefix": "Gantt: {msg}",
   "err.print": "Gantt: 印刷レイアウトを作成できませんでした - {msg}",

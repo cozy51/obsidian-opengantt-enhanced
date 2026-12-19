@@ -298,6 +298,61 @@ await test("unload removes listeners and styles", async () => {
   await page.close();
 });
 
+await test("commands insert a sample / empty chart at the cursor and it renders", async () => {
+  const page = await open({ lang: "ja" });
+  const r = await page.evaluate(async () => {
+    const p = window.__plugin;
+    const names = Object.values(p.commands).map((c) => c.name);
+    // a minimal Editor over the note text
+    let lines = window.__note.split("\n");
+    let cursor = { line: 2, ch: lines[2].length }; // end of "Some text before."
+    const editor = {
+      getCursor: () => cursor,
+      getLine: (n) => lines[n],
+      setCursor: (c) => { cursor = c; },
+      replaceRange(text, at) {
+        const l = lines[at.line];
+        lines.splice(at.line, 1, ...(l.slice(0, at.ch) + text + l.slice(at.ch)).split("\n"));
+      },
+    };
+    p.commands["insert-sample"].editorCallback(editor);
+    const afterSample = lines.join("\n");
+    const sampleCursor = { ...cursor };
+    cursor = { line: lines.length - 1, ch: lines.at(-1).length }; // end of "After."
+    p.commands["insert-empty"].editorCallback(editor);
+    await p.app.vault.process(null, () => lines.join("\n"));
+    return { names, afterSample, sampleCursor, text: lines.join("\n") };
+  });
+  assert.deepEqual(r.names, ["ガントチャートのサンプルを挿入", "空のガントチャートを挿入", "サンプルのガントチャートで新規ノートを作成"]);
+  assert.ok(r.afterSample.includes("Some text before.\n\n```gantt\ntitle: プロジェクト計画（サンプル）"), r.afterSample);
+  assert.ok(r.afterSample.includes("    label: リリース\n```\n\n\n```gantt\ntitle: Release"), "sample ends before the next block");
+  assert.equal(r.afterSample.split("\n")[r.sampleCursor.line], "", "cursor after the block");
+  assert.ok(r.text.endsWith("After.\n\n```gantt\nrows:\n  - label: タスク1\n" + r.text.split("\n").at(-3) + "\n```\n"));
+  await page.waitForFunction(() => document.querySelectorAll(".epq-gantt-block").length === 4);
+  await page.waitForSelector('.epq-row .epq-nname:text("仕様書作成")');
+  await page.waitForSelector('.epq-row .epq-nname:text("タスク1")');
+  await page.close();
+});
+
+await test("new sample note; ```gantt-enhanced when the original OpenGantt is enabled", async () => {
+  const page = await open({ enabled: ["gantt"], claimed: ["gantt"], noRows: true });
+  const r = await page.evaluate(async () => {
+    const p = window.__plugin;
+    const made = [];
+    p.app.vault.create = async (path, data) => { made.push({ path, data }); return { path }; };
+    const opened = [];
+    p.app.workspace.getLeaf = () => ({ openFile: async (f) => opened.push(f.path) });
+    p.app.workspace.getActiveFile = () => null;
+    await p.commands["new-sample-note"].callback();
+    return { made, opened };
+  });
+  assert.equal(r.made.length, 1);
+  assert.equal(r.made[0].path, "Gantt sample.md");
+  assert.ok(r.made[0].data.startsWith("```gantt-enhanced\ntitle: Project plan (sample)\n"), r.made[0].data);
+  assert.deepEqual(r.opened, ["Gantt sample.md"]);
+  await page.close();
+});
+
 await browser.close();
 if (errors.length) { console.error("page errors:\n  " + [...new Set(errors)].join("\n  ")); process.exitCode = 1; }
 console.log(`e2e: ${passed} passed${process.exitCode ? ", with failures" : ""}`);

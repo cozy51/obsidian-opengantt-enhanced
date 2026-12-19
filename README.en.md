@@ -31,6 +31,20 @@ editing directly on the chart, and Obsidian theme support**.
 
 ## Usage
 
+### Start from a command
+Open the command palette (Ctrl/Cmd+P), or type `/` in the editor (with the core "Slash commands" plugin on), and search for "gantt":
+
+| Command | What it does |
+| --- | --- |
+| Insert sample Gantt chart | Inserts a sample at the cursor, dated around today (subtasks, actuals, progress, a milestone, tags and a marker) |
+| Insert empty Gantt chart | Inserts a chart with one task starting today |
+| Create new note with sample Gantt chart | Creates and opens a new note containing the sample |
+
+Then edit it on the chart by dragging or right-clicking. When the original OpenGantt is enabled, the block is inserted as ` ```gantt-enhanced `.
+Command names are registered in the language active at start-up; reload Obsidian after changing the language.
+
+### Write it by hand
+
 ````markdown
 ```gantt
 title: Release
