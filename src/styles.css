@@ -524,6 +524,9 @@ text.epq-holiday-text.epq-day-company { fill: color-mix(in srgb, var(--oge-sun-f
 .epq-off-break { fill: var(--oge-break-bg); }
 .epq-grid.is-minor { stroke-opacity: 0.18; }
 .epq-hline.is-minor { stroke-opacity: 0.5; }
+/* hour scale: the tick under each time label */
+.epq-hline.is-tick { stroke: var(--og-muted); }
+.epq-hline.is-tick.is-minor { stroke-opacity: 0.45; }
 .epq-daysep, .epq-hline.epq-hdaysep { stroke: var(--oge-daysep-color); stroke-width: 1.5; stroke-opacity: 1; pointer-events: none; }
 .epq-seam line { stroke: var(--oge-seam-color); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 3 3; }
 .epq-seam-day line { stroke-opacity: .6; }

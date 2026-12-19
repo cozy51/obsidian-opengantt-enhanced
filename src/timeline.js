@@ -334,17 +334,28 @@ export function headerShapes(axis, headH, pick) {
   const tier = headH / 2;
   const lines = [];
   const texts = [];
+  // Hour scale: a time label is centred on its tick, and the tick runs from under the label to the bottom
+  // (the day line stops at the middle so it never crosses the "0:00" under it).
+  const dayEnds = new Set(hour ? axis.top.map((t) => Math.round(t.to * 100)) : []);
   for (const t of axis.top) {
-    lines.push({ x1: t.to, x2: t.to, y1: 0, y2: hour ? headH : tier, day: hour });
+    lines.push({ x1: t.to, x2: t.to, y1: 0, y2: tier, day: hour });
     const label = choose(t, true);
     if (label) texts.push({ x: t.from + 8, y: tier / 2, text: label, anchor: "start", top: true, date: t.date });
     if (label) for (const rx of t.repeats ?? []) texts.push({ x: rx + 8, y: tier / 2, text: label, anchor: "start", top: true, date: t.date, repeat: true });
   }
   lines.push({ x1: 0, x2: axis.width, y1: tier, y2: tier });
+  const first = axis.bottom[0];
+  if (hour && first?.labelOK) lines.push({ x1: first.from, x2: first.from, y1: tier + tier * 0.66, y2: headH, tick: true });
   for (const b of axis.bottom) {
-    lines.push({ x1: b.to, x2: b.to, y1: b.minor ? tier + tier * 0.55 : tier, y2: headH, minor: !!b.minor });
+    const y1 = hour ? tier + tier * (b.minor ? 0.82 : 0.66) : b.minor ? tier + tier * 0.55 : tier;
+    lines.push({ x1: b.to, x2: b.to, y1, y2: headH, minor: !!b.minor, tick: hour, day: hour && dayEnds.has(Math.round(b.to * 100)) });
     const label = choose(b, false);
-    if (label) texts.push(b.anchor === "start"
+    if (label && hour) {
+      // centred on the tick; at the chart's two ends, kept inside so it isn't cut in half
+      const half = String(label).length * 3.6;
+      const anchor = b.from - half < 0 ? "start" : b.from + half > axis.width ? "end" : "middle";
+      texts.push({ x: anchor === "start" ? b.from + 2 : anchor === "end" ? b.from - 2 : b.from, y: tier + tier * 0.34, text: label, anchor, top: false });
+    } else if (label) texts.push(b.anchor === "start"
       ? { x: b.from + 3, y: tier + tier / 2, text: label, anchor: "start", top: false }
       : { x: (b.from + b.to) / 2, y: tier + tier / 2, text: label, anchor: "middle", top: false });
   }
