@@ -184,6 +184,14 @@ for (const nonWorking of ["normal", "shade", "hide"]) {
   const hdr = headerShapes(axis, 56);
   assert.ok(hdr.texts.some((x) => x.top && /12\/21/.test(x.text) || /21 Dec/.test(x.text)));
   assert.ok(hdr.texts.some((x) => !x.top && x.text === "8:00"));
+  // each time label is centred on its tick, and the tick starts below the label
+  for (const x of hdr.texts.filter((x) => !x.top)) {
+    const at = x.anchor === "middle" ? x.x : x.anchor === "start" ? x.x - 2 : x.x + 2;
+    if (x.anchor !== "start") assert.ok(hdr.lines.some((l) => l.x1 === at && l.y1 > x.y + 6 && l.y2 === 56), `tick under ${x.text}`);
+    assert.ok(axis.bottom.some((c) => c.from === at && c.label === x.text));
+    if (x.anchor === "middle") assert.ok(x.x - x.text.length * 3.6 >= 0 && x.x + x.text.length * 3.6 <= axis.width);
+  }
+  assert.ok(!hdr.lines.some((l) => l.y1 === 0 && l.y2 > 28), "day lines stop at the middle");
 }
 // tick interval
 for (const step of [5, 10, 15, 30, 60]) {

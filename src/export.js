@@ -238,10 +238,11 @@ export function renderSvg(model, o = {}) {
   for (const l of hdr.lines) {
     if (thin && l.x1 === l.x2 && l.y1 >= hdr.tier) continue;
     if (l.minor && thin) continue;
-    out.push(line(l.x1, l.y1, l.x2, l.y2, l.minor ? dim : l.day ? ' stroke-width="1.5"' : ""));
+    const tick = l.tick && !l.day ? `<line x1="${n(l.x1)}" y1="${n(l.y1)}" x2="${n(l.x2)}" y2="${n(l.y2)}" stroke="${T.muted}"${l.minor ? ' stroke-opacity=".45"' : ""}/>` : null;
+    out.push(tick ?? line(l.x1, l.y1, l.x2, l.y2, l.minor ? dim : l.day ? ' stroke-width="1.5"' : ""));
   }
   for (const t of hdr.texts) {
-    out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" ? ' text-anchor="middle"' : ""}${t.top ? ' font-weight="600"' : ""} fill="${T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
+    out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" || t.anchor === "end" ? ` text-anchor="${t.anchor}"` : ""}${t.top ? ' font-weight="600"' : ""} fill="${T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
   }
   out.push(`<path d="M${n(axis.todayX - 6)},${headH} L${n(axis.todayX + 6)},${headH} L${n(axis.todayX)},${headH - 9} Z" fill="${T.today}"/>`);
   out.push(`</g>`);

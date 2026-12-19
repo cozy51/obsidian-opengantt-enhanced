@@ -430,7 +430,7 @@ export function drawChart(host, ctx) {
   // Hour scale: non-working time in the time row too, so the header reads like the body.
   if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: tier, width: o.w, height: tier, class: `epq-off epq-off-${o.kind}` }, hs);
   const hdr = headerShapes(axis, HEAD_H);
-  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: `epq-hline${l.day ? " epq-hdaysep" : ""}${l.minor ? " is-minor" : ""}` }, hs);
+  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: `epq-hline${l.day ? " epq-hdaysep" : ""}${l.minor ? " is-minor" : ""}${l.tick ? " is-tick" : ""}` }, hs);
   for (const t of hdr.texts) {
     // Hour scale: each date label takes the colour of its day (Saturday blue, Sunday and holidays red).
     if (hour && t.top && t.date) {
@@ -455,7 +455,7 @@ export function drawChart(host, ctx) {
       }
     }
     const attrs = { x: t.x, y: t.y, class: t.top ? "epq-htext epq-htop" : "epq-htext" };
-    if (t.anchor === "middle") attrs["text-anchor"] = "middle";
+    if (t.anchor === "middle" || t.anchor === "end") attrs["text-anchor"] = t.anchor;
     svg("text", attrs, hs).textContent = t.text;
   }
   svg("path", { d: `M${axis.todayX - 6},${HEAD_H} L${axis.todayX + 6},${HEAD_H} L${axis.todayX},${HEAD_H - 9} Z`, class: "epq-today-mark" }, hs);
