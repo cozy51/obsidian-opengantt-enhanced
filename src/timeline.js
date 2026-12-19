@@ -4,9 +4,13 @@
 
 import { planSegsOf, factSegsOf } from "./model.js";
 import { fmtDate } from "./i18n.js";
+import { segStop, dayOf, workIntervals, HOUR, MINUTE } from "./datetime.js";
 
 export const DAY = 86400000;
 export const PPD = { day: 28, week: 9, month: 3, year: 0.9 }; // pixels per day for each scale
+// Enhanced hour scale: one tick of the chosen step is TICK_PX wide (30 min -> 56 px an hour).
+export const TICK_PX = 28;
+export const DEFAULT_TIME = { step: 30, snap: 15, work: { start: 480, end: 1080 }, breaks: [[720, 780]], nonWorking: "shade", showBreaks: true, hideOffDays: false };
 
 const utc = (y, m, d) => new Date(Date.UTC(y, m, d));
 const addDays = (d, n) => new Date(+d + n * DAY);
@@ -25,9 +29,13 @@ export function nextUnit(d, scale) {
   return addDays(d, 1);
 }
 
-// `ppdOverride` replaces the scale's pixels-per-day (print fits a long chart onto one page width).
-// `extra` is a list of dates the axis must also cover (marker dates).
-export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, extra = []) {
+// `ppdOverride` replaces the scale's pixels-per-day (print fits a long chart onto one page width); on the hour scale it
+// is pixels per HOUR. `extra` is a list of dates the axis must also cover (marker dates). `time` holds the hour scale's
+// settings (see DEFAULT_TIME, plus `now` and `offDay(date)`).
+//
+// Every axis has x(date) -> px and its inverse time(px) -> ms, so drawing and dragging always agree.
+export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, extra = [], timeOpts = null) {
+  if (scale === "hour") return hourAxis(tasks, today, ppdOverride, extra, timeOpts ?? {});
   const dates = [today, ...extra.filter(Boolean)];
   for (const t of tasks) {
     for (const d of [t.datePlannedStart, t.datePlannedEnd, t.dateActualStart, t.dateActualEnd]) if (d) dates.push(d);
@@ -64,7 +72,152 @@ export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, 
       top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: fmtDate(u, "year"), alts: [fmtDate(u, "yearShort")] });
     }
   }
-  return { start, end, scale, ppd, width: x(end), x, bottom, top, todayX: x(today) + ppd / 2 };
+  const time = (px) => +start + (px / ppd) * DAY;
+  return { start, end, scale, ppd, width: x(end), x, time, bottom, top, todayX: x(today) + ppd / 2 };
+}
+
+// The first instant and the last end instant of a task's ranges.
+function taskSpanPoints(t, out) {
+  for (const s of [...planSegsOf(t), ...factSegsOf(t)]) {
+    out.push(+s.start);
+    out.push(Math.max(+s.start, segStop(s))); // an open range not started yet runs to its start, not back to now
+  }
+}
+
+// Label every `period` minutes, the smallest period at which labels are at least `minPx` apart.
+function labelPeriod(step, pph, minPx = 40) {
+  const periods = [5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 720, 1440].filter((p) => p >= step && p % step === 0);
+  return periods.find((p) => (p / 60) * pph >= minPx) ?? 1440;
+}
+const clockLabel = (t) => { const d = new Date(t); return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+
+// ---- Enhanced: the hour scale ------------------------------------------------------------------------------------------
+// The axis is a list of visible windows [{ a, b, x0 }] (absolute ms, px). Normally each day is one window of 24 hours.
+// With non-working time hidden, each day keeps only its working hours (minus hidden breaks), and days off may vanish:
+// time inside a gap maps to the edge where the gap was cut out, so a bar over hidden time still shows (squeezed), and
+// time(px) gives back a real instant for any position. Hiding is purely visual: no date is changed by it.
+function hourAxis(tasks, today, ppdOverride, extra, opt) {
+  const cfg = { ...DEFAULT_TIME, ...Object.fromEntries(Object.entries(opt).filter(([, v]) => v !== undefined)) };
+  const now = +(opt.now ?? today);
+  const offDay = opt.offDay ?? null;
+  const step = cfg.step;
+  const pph = ppdOverride > 0 ? ppdOverride : (TICK_PX * 60) / step;
+  const k = pph / HOUR; // px per ms
+
+  const pts = [];
+  for (const t of tasks) taskSpanPoints(t, pts);
+  for (const d of extra) if (d) pts.push(+d);
+  if (!pts.length) pts.push(now);
+  let first = +dayOf(Math.min(...pts));
+  let last = +dayOf(Math.max(...pts) - 1) + DAY; // exclusive
+  if (last <= first) last = first + DAY;
+  // The axis covers the schedule's own days only: "now" on another day does not stretch it (see `nowInside`).
+  const hide = cfg.nonWorking === "hide";
+  const workFor = { start: cfg.work.start, end: cfg.work.end, breaks: cfg.showBreaks ? [] : cfg.breaks };
+
+  const windows = [];
+  let x0 = 0;
+  const days = [];
+  for (let d = first; d < last; d += DAY) {
+    const date = new Date(d);
+    const parts = hide ? workIntervals(date, workFor, cfg.hideOffDays ? offDay : null) : [[d, d + DAY]];
+    if (!parts.length) continue;
+    const from = x0;
+    for (const [a, b] of parts) {
+      windows.push({ a, b, x0 });
+      x0 += (b - a) * k;
+    }
+    days.push({ date, from, to: x0, a: parts[0][0], b: parts[parts.length - 1][1] });
+  }
+  if (!windows.length) { windows.push({ a: first, b: first + DAY, x0: 0 }); x0 = DAY * k; days.push({ date: new Date(first), from: 0, to: x0, a: first, b: first + DAY }); }
+  const width = x0;
+
+  const find = (t) => { // last window starting at or before t
+    let lo = 0;
+    let hi = windows.length - 1;
+    if (t < windows[0].a) return -1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (windows[mid].a <= t) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  const x = (d) => {
+    const t = +d;
+    const i = find(t);
+    if (i < 0) return (t - windows[0].a) * k;
+    const w = windows[i];
+    if (t <= w.b || i === windows.length - 1) return w.x0 + (t - w.a) * k;
+    return w.x0 + (w.b - w.a) * k; // in a hidden gap: the cut
+  };
+  // At a seam one position is two instants (18:00 and the next 08:00): the later one, unless `preferEnd` (an end handle).
+  const time = (px, preferEnd = false) => {
+    if (px <= 0) return windows[0].a + px / k;
+    for (let i = 0; i < windows.length; i++) {
+      const w = windows[i];
+      const end = w.x0 + (w.b - w.a) * k;
+      if (px < end - 1e-6) return w.a + (px - w.x0) / k;
+      if (px <= end + 1e-6) return preferEnd || i === windows.length - 1 ? w.b : windows[i + 1].a;
+    }
+    const w = windows[windows.length - 1];
+    return w.b + (px - (w.x0 + (w.b - w.a) * k)) / k;
+  };
+  // Is any of [a, b) hidden? (a squeezed bar is drawn differently)
+  const hiddenIn = (a, b) => hide && b > a && Math.abs((x(b) - x(a)) - (b - a) * k) > 0.5;
+
+  // Ticks every `step`, labelled every `period` (never closer than ~40 px).
+  const stepMs = step * MINUTE;
+  const period = labelPeriod(step, pph);
+  const bottom = [];
+  for (const w of windows) {
+    // a window may start off the step grid (a break ending at 12:45 with 30-minute ticks): its first cell is shorter
+    for (let t = w.a; t < w.b; t = Math.floor(t / stepMs) * stepMs + stepMs) {
+      const n = Math.min(Math.floor(t / stepMs) * stepMs + stepMs, w.b);
+      bottom.push({ from: x(t), to: x(n), label: "", alts: [], date: new Date(t), anchor: "start" });
+    }
+  }
+  let lastLabelX = -Infinity;
+  for (const c of bottom) {
+    const mins = Math.round((+c.date - +dayOf(c.date)) / MINUTE);
+    const windowStart = windows.some((w) => w.a === +c.date);
+    if ((mins % period === 0 || windowStart) && c.from - lastLabelX >= 34) {
+      c.label = clockLabel(+c.date);
+      c.labelOK = true;
+      lastLabelX = c.from;
+    }
+  }
+  // The line at a cell's right edge is a major one when the next cell carries a label.
+  bottom.forEach((c, i) => { c.minor = !!bottom[i + 1] && !bottom[i + 1].labelOK; });
+  // A long day repeats its date every 6 hours (at least ~320 px apart), so a date is always in view while scrolling.
+  const top = days.map((d) => {
+    const repeats = [];
+    let lastX = d.from;
+    for (let t = +d.date + 6 * HOUR; t < +d.date + DAY; t += 6 * HOUR) {
+      const px = x(t);
+      if (px > d.from + 1 && px < d.to - 160 && px - lastX >= 320 && windows.some((w) => t >= w.a && t < w.b)) { repeats.push(px); lastX = px; }
+    }
+    return { from: d.from, to: d.to, label: fmtDate(d.date, "mdw"), alts: [fmtDate(d.date, "md"), fmtDate(d.date, "d")], date: d.date, day: true, repeats };
+  });
+
+  // Where time was cut out (hidden nights, days off, breaks): drawn as a seam so nobody mistakes it for continuous time.
+  const seams = [];
+  for (let i = 1; i < windows.length; i++) {
+    if (windows[i].a !== windows[i - 1].b) seams.push({ x: windows[i].x0, kind: +dayOf(windows[i].a) === +dayOf(windows[i - 1].a) ? "break" : "day", from: windows[i - 1].b, to: windows[i].a });
+  }
+  // Shaded non-working time: nights (shade mode), breaks (when shown) and whole days off.
+  const offSpans = [];
+  const shadeSpan = (a, b, kind) => { if (b > a) { const xa = x(a); const xb = x(b); if (xb - xa > 0.5) offSpans.push({ x: xa, w: xb - xa, kind }); } };
+  for (const d of days) {
+    const base = +d.date;
+    if (!hide && offDay?.(d.date)) continue; // whole days off are shaded by the day colours
+    if (cfg.nonWorking === "shade" && !hide) {
+      shadeSpan(base, base + cfg.work.start * MINUTE, "night");
+      shadeSpan(base + cfg.work.end * MINUTE, base + DAY, "night");
+    }
+    if (cfg.showBreaks) for (const [a, b] of cfg.breaks) shadeSpan(base + a * MINUTE, base + b * MINUTE, "break");
+  }
+
+  return {
+    start: new Date(first), end: new Date(last), scale: "hour", ppd: pph * 24, pph, step, snap: cfg.snap, width, x, time, hiddenIn,
+    bottom, top, days, seams, offSpans, windows, todayX: x(now), now: new Date(now), nowInside: now >= first && now < last, config: cfg,
+  };
 }
 
 // ---- Markers, weekends and colours ----------------------------------------------------------
@@ -73,7 +226,8 @@ export const markerDates = (opts) => (opts?.markers ?? []).map((m) => m.date);
 
 // Vertical marker lines: x is the middle of the marked day's column, the same convention as the today line.
 export function markerShapes(axis, opts) {
-  return (opts?.markers ?? []).map((m) => ({ x: axis.x(m.date) + axis.ppd / 2, label: m.label, date: m.date }));
+  // Enhanced: a timed marker sits at its moment; on the hour scale a date-only marker sits at the start of its day.
+  return (opts?.markers ?? []).map((m) => ({ x: axis.x(m.date) + (m.timed || axis.scale === "hour" ? 0 : axis.ppd / 2), label: m.label, date: m.date }));
 }
 
 // Shaded Saturday + Sunday blocks as [{ x, w }]. Only the day scale shows them (other scales are too coarse).
@@ -94,6 +248,19 @@ export function weekendSpans(axis, opts) {
 // Enhanced: one shaded column per Saturday, Sunday, public holiday and company holiday, as [{ x, w, kind, name, date }].
 // Day and week scales only (a day is at least 9px wide there). Purely visual: nothing else reads it.
 export function daySpans(axis, { saturday = true, sunday = true, holidays = null } = {}) {
+  if (axis.scale === "hour") {
+    const out = [];
+    for (const d of axis.days) {
+      const dow = d.date.getUTCDay();
+      const hol = holidays?.get(d.date.toISOString().slice(0, 10));
+      let kind = null;
+      if (hol) kind = hol.kind === "company" ? "company" : "holiday";
+      else if (dow === 0 && sunday) kind = "sunday";
+      else if (dow === 6 && saturday) kind = "saturday";
+      if (kind) out.push({ x: d.from, w: d.to - d.from, kind, name: hol?.name ?? "", date: d.date });
+    }
+    return out;
+  }
   if (axis.scale !== "day" && axis.scale !== "week") return [];
   const out = [];
   for (let d = axis.start; d < axis.end; d = new Date(+d + DAY)) {
@@ -112,28 +279,37 @@ export function daySpans(axis, { saturday = true, sunday = true, holidays = null
 export const barColors = (bars) => [...new Set(bars.map((b) => b.color).filter(Boolean))];
 
 // Which colour the task's name takes (matches the legend's "Task text").
-export function taskStatus(t, today) {
+// Enhanced: a task whose plan ends at a time of day is overdue from that moment (`now`), not from the next day.
+export function taskStatus(t, today, now = today) {
   if (t.dateActualStart && !t.factOpen) {
+    if (t.planStop != null && t.factStop != null) return t.factStop > t.planStop ? "late" : "done";
     return t.datePlannedEnd && t.dateActualEnd > t.datePlannedEnd ? "late" : "done";
   }
-  if (t.datePlannedEnd && today > t.datePlannedEnd) return "overdue";
+  if (t.datePlannedEnd && (t.planEndTimed ? +now >= t.planStop : today > t.datePlannedEnd)) return "overdue";
   return t.dateActualStart ? "progress" : "idle";
 }
 
 const MIN_W = 5;
 
-// Bars for one task: [{ kind: "plan" | "actual" | "progress", x, w }]. Inclusive end dates.
-// A task with several planned or actual ranges gets one bar per range, all in the same row.
+// Bars for one task: [{ kind: "plan" | "actual" | "progress", x, w }]. Inclusive end dates (a timed range ends at its
+// exact instant). A task with several planned or actual ranges gets one bar per range, all in the same row.
+// `squeezed`: part of the bar is non-working time hidden by the hour scale.
 export function barsFor(t, axis, mode, opts, today) {
   const out = [];
-  const span = (a, b) => ({ x: axis.x(a), w: Math.max(MIN_W, ((+b - +a) / DAY + 1) * axis.ppd) });
+  const span = (a, stop, timed) => {
+    const x = axis.x(a);
+    const w = Math.max(MIN_W, axis.x(stop) - x);
+    return timed && axis.hiddenIn?.(+a, +stop) ? { x, w, squeezed: true } : { x, w };
+  };
   if (mode !== "actual") {
-    planSegsOf(t).forEach((s, seg) => out.push({ kind: "plan", seg, ...span(s.start, s.end) }));
+    planSegsOf(t).forEach((s, seg) => out.push({ kind: "plan", seg, timed: !!s.timed, ...span(s.start, segStop(s), !!s.timed) }));
   }
   if (mode !== "planned") {
     factSegsOf(t).forEach((s, seg) => {
-      const end = s.open ? (today > s.start ? today : s.start) : s.end;
-      out.push({ kind: s.open && opts.progress ? "progress" : "actual", seg, fact: true, open: !!s.open, ...span(s.start, end) });
+      let stop;
+      if (s.timed) stop = s.open ? Math.max(+s.end, +s.start) : +s.end;
+      else stop = (s.open ? (today > s.start ? +today : +s.start) : +s.end) + DAY;
+      out.push({ kind: s.open && opts.progress ? "progress" : "actual", seg, fact: true, open: !!s.open, timed: !!s.timed, ...span(s.start, stop, !!s.timed) });
     });
   }
   return out;
@@ -147,20 +323,30 @@ export function barsFor(t, axis, mode, opts, today) {
 // only if the cell is wide enough (70px top, 22px bottom), which is what the on-screen chart uses. Print passes
 // its own picker that measures text and falls back to the shorter `alts` labels.
 export function headerShapes(axis, headH, pick) {
-  const choose = pick ?? ((c, isTop) => (c.to - c.from >= (isTop ? 70 : 22) ? c.label : null));
+  const hour = axis.scale === "hour";
+  // Hour scale: a day label falls back to shorter forms; a time label is kept wherever the axis placed one.
+  const fits = (text, w) => String(text).length * 7 + 10 <= w;
+  const choose = pick ?? ((c, isTop) => {
+    if (hour && isTop) return [c.label, ...c.alts].find((l) => fits(l, c.to - c.from)) ?? null;
+    if (hour) return c.labelOK ? c.label : null;
+    return c.to - c.from >= (isTop ? 70 : 22) ? c.label : null;
+  });
   const tier = headH / 2;
   const lines = [];
   const texts = [];
   for (const t of axis.top) {
-    lines.push({ x1: t.to, x2: t.to, y1: 0, y2: tier });
+    lines.push({ x1: t.to, x2: t.to, y1: 0, y2: hour ? headH : tier, day: hour });
     const label = choose(t, true);
-    if (label) texts.push({ x: t.from + 8, y: tier / 2, text: label, anchor: "start", top: true });
+    if (label) texts.push({ x: t.from + 8, y: tier / 2, text: label, anchor: "start", top: true, date: t.date });
+    if (label) for (const rx of t.repeats ?? []) texts.push({ x: rx + 8, y: tier / 2, text: label, anchor: "start", top: true, date: t.date, repeat: true });
   }
   lines.push({ x1: 0, x2: axis.width, y1: tier, y2: tier });
   for (const b of axis.bottom) {
-    lines.push({ x1: b.to, x2: b.to, y1: tier, y2: headH });
+    lines.push({ x1: b.to, x2: b.to, y1: b.minor ? tier + tier * 0.55 : tier, y2: headH, minor: !!b.minor });
     const label = choose(b, false);
-    if (label) texts.push({ x: (b.from + b.to) / 2, y: tier + tier / 2, text: label, anchor: "middle", top: false });
+    if (label) texts.push(b.anchor === "start"
+      ? { x: b.from + 3, y: tier + tier / 2, text: label, anchor: "start", top: false }
+      : { x: (b.from + b.to) / 2, y: tier + tier / 2, text: label, anchor: "middle", top: false });
   }
   return { lines, texts, tier };
 }
@@ -173,7 +359,7 @@ export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius 
   tasks.forEach((t, row) => {
     for (const b of barsFor(t, axis, mode, opts, today)) {
       const inset = b.kind === "progress" ? barH * 0.12 : 0;
-      const bar = { row, id: t.id, kind: b.kind, seg: b.seg, fact: !!b.fact, open: !!b.open, color: t.color ?? null, x: b.x, y: barTop + inset, w: b.w, h: barH - inset * 2, rx: Math.min(radius ?? 5, barH / 2) };
+      const bar = { row, id: t.id, kind: b.kind, seg: b.seg, fact: !!b.fact, open: !!b.open, timed: !!b.timed, squeezed: !!b.squeezed, color: t.color ?? null, x: b.x, y: barTop + inset, w: b.w, h: barH - inset * 2, rx: Math.min(radius ?? 5, barH / 2) };
       if (b.kind === "progress" && b.w >= 44 && t.progress) bar.label = { x: b.x + b.w / 2, y: rowH / 2, text: `${t.progress}%` };
       out.push(bar);
     }

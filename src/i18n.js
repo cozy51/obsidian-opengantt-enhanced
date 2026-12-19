@@ -129,6 +129,21 @@ const en = {
   "smp.title": "Project plan (sample)", "smp.design": "Design", "smp.research": "Research", "smp.spec": "Write spec",
   "smp.review": "Review", "smp.build": "Build", "smp.tag": "dev", "smp.test": "Test", "smp.release": "Release",
   "smp.task1": "Task 1",
+
+  // Enhanced: hour scale
+  "tb.hour": "Hour", "tip.timeSettings": "Hour scale settings (ticks, snapping, working hours)", "tip.now": "Scroll so now is in the middle",
+  "dur.d": "{n} d", "dur.h": "{n} h", "dur.m": "{n} min", "dur.sep": " ",
+  "tip.planDur": "Planned time", "tip.actualDur": "Actual time", "tip.working": "{e} elapsed, {w} working",
+  "tip.startDiff": "Start", "tip.endDiff": "End", "tip.durDiff": "Duration", "tip.later": "{d} later", "tip.earlier": "{d} earlier", "tip.longer": "{d} longer", "tip.shorter": "{d} shorter", "tip.same": "as planned", "tip.vsPlan": "Against plan",
+  "tip.nowWord": "now", "tip.squeezed": "Partly in hidden non-working hours",
+  "tm.title": "Hour scale", "tm.step": "Ticks", "tm.snap": "Snap", "tm.nonWorking": "Non-working hours", "tm.normal": "Normal", "tm.shade": "Shaded", "tm.hide": "Hidden (compressed)",
+  "tm.work": "Working hours", "tm.break": "Lunch break", "tm.showBreaks": "Show lunch break", "tm.hideOffDays": "Hide days off when compressed", "tm.defaults": "Use defaults", "tm.min": "{n} min", "tm.note": "Saved for this chart only. Hiding time never changes the dates.",
+  "lg.offHours": "Non-working hours", "lg.break": "Break", "lg.squeezed": "Includes hidden hours",
+  "qe.time": "Time", "qe.duration": "Duration", "qe.durationNone": "–", "qe.withTime": "with time", "qe.timeTip": "Leave the time empty for a whole day",
+  "ve.time": "Time", "ve.durPh": "5d, 2h, 90m",
+  "cmd.insertDay": "Insert one-day work schedule", "cmd.insertDays": "Insert three-day work schedule",
+  "smp.dayTitle": "Work schedule", "smp.mail": "Email", "smp.design2": "Mechanical design", "smp.dreview": "Design review", "smp.drawing": "Drawings", "smp.perf": "Performance evaluation", "smp.docs": "Documents",
+  "smp.daysTitle": "Witness test schedule", "smp.prep": "Test preparation", "smp.check": "Function check", "smp.endurance": "Endurance test", "smp.results": "Review results", "smp.dayN": "Day {n}", "smp.report": "Report",
   "err.yaml": "YAML problem - {msg}", "err.noRows": "no rows found. Put tasks under rows:", "err.draw": "could not draw the chart - {msg}",
   "err.prefix": "Gantt: {msg}",
   "err.print": "Gantt: could not prepare the print layout - {msg}",
@@ -281,6 +296,21 @@ const ja = {
   "smp.title": "プロジェクト計画（サンプル）", "smp.design": "設計", "smp.research": "調査", "smp.spec": "仕様書作成",
   "smp.review": "レビュー", "smp.build": "実装", "smp.tag": "開発", "smp.test": "テスト", "smp.release": "リリース",
   "smp.task1": "タスク1",
+
+  // Enhanced: 時間表示
+  "tb.hour": "時間", "tip.timeSettings": "時間表示の設定（目盛り・スナップ・稼働時間）", "tip.now": "現在時刻が中央に来るようにスクロール",
+  "dur.d": "{n}日", "dur.h": "{n}時間", "dur.m": "{n}分", "dur.sep": "",
+  "tip.planDur": "予定作業時間", "tip.actualDur": "実績作業時間", "tip.working": "経過 {e}・稼働 {w}",
+  "tip.startDiff": "開始", "tip.endDiff": "終了", "tip.durDiff": "作業時間", "tip.later": "{d}遅れ", "tip.earlier": "{d}早い", "tip.longer": "{d}長い", "tip.shorter": "{d}短い", "tip.same": "予定通り", "tip.vsPlan": "予定との差",
+  "tip.nowWord": "現在", "tip.squeezed": "非表示の非稼働時間を含みます",
+  "tm.title": "時間表示の設定", "tm.step": "目盛り間隔", "tm.snap": "スナップ", "tm.nonWorking": "非稼働時間", "tm.normal": "通常表示", "tm.shade": "背景色で区別", "tm.hide": "非表示（圧縮）",
+  "tm.work": "稼働時間", "tm.break": "昼休み", "tm.showBreaks": "昼休みを表示", "tm.hideOffDays": "圧縮時に休日を詰める", "tm.defaults": "既定に戻す", "tm.min": "{n}分", "tm.note": "このチャートだけに保存されます。表示を詰めても日時は変わりません。",
+  "lg.offHours": "非稼働時間", "lg.break": "休憩", "lg.squeezed": "非表示時間を含む",
+  "qe.time": "時刻", "qe.duration": "作業時間", "qe.durationNone": "–", "qe.withTime": "時刻あり", "qe.timeTip": "時刻を空にすると終日になります",
+  "ve.time": "時刻", "ve.durPh": "5d, 2h, 90m",
+  "cmd.insertDay": "1日の作業スケジュールを挿入", "cmd.insertDays": "3日間の作業スケジュールを挿入",
+  "smp.dayTitle": "1日の作業スケジュール", "smp.mail": "メール確認", "smp.design2": "機械設計", "smp.dreview": "設計レビュー", "smp.drawing": "図面作成", "smp.perf": "性能評価", "smp.docs": "資料作成",
+  "smp.daysTitle": "立会試験スケジュール", "smp.prep": "試験準備", "smp.check": "動作確認", "smp.endurance": "耐久試験", "smp.results": "結果確認", "smp.dayN": "{n}日目", "smp.report": "報告書作成",
   "err.yaml": "YAMLの記述に問題があります - {msg}", "err.noRows": "タスクがありません。rows: の下にタスクを記述してください", "err.draw": "チャートを描画できませんでした - {msg}",
   "err.prefix": "Gantt: {msg}",
   "err.print": "Gantt: 印刷レイアウトを作成できませんでした - {msg}",
@@ -394,3 +424,19 @@ export function fmtDate(d, style = "ymd") {
 }
 
 export const scaleName = (s) => t(`tb.${s}`);
+
+// Enhanced: a moment with its time, "12/21（月） 08:30", and a timed range, "12/21（月） 08:30 – 10:00" (the date is
+// repeated only when the range ends on another day). Wall-clock dates are UTC (see datetime.js).
+export const fmtClock = (d) => new Date(+d).toISOString().slice(11, 16);
+export const fmtDateTime = (d) => `${fmtDate(new Date(+d), "mdw")} ${fmtClock(d)}`;
+export function fmtTimeRange(start, stop, { openWord = null } = {}) {
+  const a = new Date(+start);
+  if (openWord) return `${fmtDateTime(a)} – ${openWord}`;
+  if (+stop === +a) return fmtDateTime(a);
+  // An end at midnight is "24:00" of the day before, so 13:00 – 24:00 stays one day.
+  const midnight = fmtClock(stop) === "00:00";
+  const endDay = new Date(+stop - (midnight ? 1 : 0));
+  const endClock = midnight ? "24:00" : fmtClock(stop);
+  const sameDay = endDay.toISOString().slice(0, 10) === a.toISOString().slice(0, 10);
+  return `${fmtDateTime(a)} – ${sameDay ? endClock : `${fmtDate(endDay, "mdw")} ${endClock}`}`;
+}

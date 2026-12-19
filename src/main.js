@@ -13,14 +13,15 @@ import { createCodeEditor } from "./codeeditor.js";
 import { drawChart } from "./chart.js";
 import { buildColumns, matchColumn, resolveLayout, visibleColumns, moveStep, moveToVisibleSlot, humanize, sortValue } from "./columns.js";
 import { layoutChart, buildImageSvg, buildPrintPages, buildPrintHtml, buildCsv, exportFileName, printDesignWidth, estimate, FONT } from "./export.js";
-import { t, fmtDate, setLocale, resolveLocale } from "./i18n.js";
+import { t, fmtDate, setLocale, resolveLocale, fmtTimeRange, fmtClock } from "./i18n.js";
+import { nowWall, resolveRange as resolveTimed, writeRange, segStop, parseSpan, spanText, dateTimeText, isoDay, durationText, workingMs, parseClock, clockText, MINUTE, HOUR } from "./datetime.js";
 import { holidayMap, parseCompanyHolidays } from "./holidays.js";
 import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
 import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
-import { sampleYaml, blankYaml, fence, blockForCursor } from "./sample.js";
-import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting } from "./settings.js";
+import { sampleYaml, blankYaml, dayScheduleYaml, daysScheduleYaml, fence, blockForCursor } from "./sample.js";
+import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting, TIME_STEP_CHOICES, SNAP_CHOICES } from "./settings.js";
 
-const SCALES = ["day", "week", "month", "year"];
+const SCALES = ["hour", "day", "week", "month", "year"];
 const MODES = [["planned", "tb.planned"], ["actual", "tb.actual"], ["both", "tb.both"]];
 const DEFAULT_OUTPUT = { orientation: "landscape", theme: "light", title: true, legend: true, toVault: false };
 const FENCE_LANGS = ["gantt", "epq-gantt", "gantt-enhanced"];
@@ -45,6 +46,13 @@ function parseSvg(doc, text) {
 const fmtTip = (d) => (d ? fmtDate(d, "ymdw") : null);
 const dayCount = (a, b) => Math.round((b - a) / 86400000) + 1;
 
+// Enhanced: a timed range reads "12/21（月） 08:30 – 10:00（1時間30分）".
+function segText(seg, today) {
+  if (!seg.timed) return rangeText(seg.start, seg.end, today);
+  if (seg.open) return fmtTimeRange(seg.start, seg.end, { openWord: t("tip.nowWord") });
+  return `${fmtTimeRange(seg.start, seg.end)} (${durationText(+seg.end - +seg.start, t)})`;
+}
+
 function rangeText(start, end, today) {
   if (!start) return null;
   if (!end || +end === +start) return fmtTip(start);
@@ -53,24 +61,18 @@ function rangeText(start, end, today) {
   return `${fmtTip(start)} – ${endText} (${t(days === 1 ? "tip.days" : "tip.daysPl", { n: days })})`;
 }
 
-// A plan/fact range as written ([start], [start, end] or [start, 5d]) -> { start, end } like the model reads it.
-function resolveRange(r, { open = false, today } = {}) {
-  const start = toDate(r[0]);
-  if (!start) return null;
-  let end = null;
-  if (r[1] != null && r[1] !== "") {
-    const n = parseDuration(r[1]);
-    end = n ? addDays(start, n - 1) : toDate(r[1]);
-  }
-  if (!end) end = open ? today : start;
-  return end < start ? { start: end, end: start } : { start, end };
+// A plan/fact range as written ([start], [start, end], [start, 5d] or, with times, [start, 2h]) -> { start, end, stop,
+// timed } like the model reads it (see datetime.js).
+function resolveRange(r, { open = false, today, now = today } = {}) {
+  const x = resolveTimed(r, { open, today, now });
+  return x ? { start: x.start, end: x.end, stop: x.stop, timed: x.timed } : null;
 }
 
 // Where a task's drawn segment (sorted) comes from in its written ranges (as written).
-function rawIndex(ranges, seg, { fact, today }) {
+function rawIndex(ranges, seg, { fact, today, now = today }) {
   return ranges.findIndex((r, i) => {
     const open = fact && i === ranges.length - 1 && (r[1] == null || r[1] === "");
-    const x = resolveRange(r, { open, today });
+    const x = resolveRange(r, { open, today, now });
     return x && +x.start === +seg.start && (seg.open ? open : +x.end === +seg.end);
   });
 }
@@ -226,10 +228,11 @@ class GanttBlock extends MarkdownRenderChild {
     const today = this.today;
     // One line per range; a task with several ranges numbers them ("Planned 1", "Planned 2", ...).
     const ranges = (name, segs, cls) => {
-      segs.forEach((seg, i) => row(segs.length > 1 ? `${name} ${i + 1}` : name, rangeText(seg.start, seg.end, today), cls));
+      segs.forEach((seg, i) => row(segs.length > 1 ? `${name} ${i + 1}` : name, segText(seg, today), cls));
     };
     ranges(t("tip.planned"), planSegsOf(task), "is-plan");
     ranges(t("tip.actual"), factSegsOf(task), "is-actual");
+    if (task.timed) this.fillTimedTip(row, task);
     if (task.planDerived || task.factDerived) row(t("tip.dates"), t("tip.fromSubtasks"), "");
     const open = factSegsOf(task).find((seg) => seg.open);
     if (open) row(t("tip.progress"), t("tip.openProgress", { start: fmtTip(open.start), n: dayCount(open.start, today), p: task.progress }), "is-actual");
@@ -244,6 +247,116 @@ class GanttBlock extends MarkdownRenderChild {
       }
     }
     if (task.notes) tip.createDiv({ cls: "epq-gantt-tip-notes", text: task.notes });
+  }
+
+  // Enhanced: for a task with times, how long the plan and the actual work take (elapsed and working time), and how the
+  // actual start, end and duration differ from the plan.
+  fillTimedTip(row, task) {
+    const cfg = this.timeConfig();
+    const total = (segs) => segs.reduce((a, sg) => a + Math.max(0, segStop(sg) - +sg.start), 0);
+    const working = (segs) => segs.reduce((a, sg) => a + workingMs(sg.start, segStop(sg), { start: cfg.work.start, end: cfg.work.end, breaks: cfg.breaks }, cfg.offDay), 0);
+    const plan = planSegsOf(task);
+    const fact = factSegsOf(task).map((sg) => (sg.open && sg.timed ? { ...sg, end: new Date(Math.max(+sg.end, +sg.start)) } : sg));
+    const dur = (segs) => t("tip.working", { e: durationText(total(segs), t), w: durationText(working(segs), t) });
+    if (plan.length) row(t("tip.planDur"), dur(plan), "is-plan");
+    if (fact.length) row(t("tip.actualDur"), dur(fact), "is-actual");
+    if (!plan.length || !task.dateActualStart) return;
+    const diff = (ms, later, earlier) => (Math.abs(ms) < MINUTE ? t("tip.same") : t(ms > 0 ? later : earlier, { d: durationText(Math.abs(ms), t) }));
+    const parts = [`${t("tip.startDiff")} ${diff(+task.dateActualStart - +task.datePlannedStart, "tip.later", "tip.earlier")}`];
+    if (!task.factOpen) {
+      parts.push(`${t("tip.endDiff")} ${diff(task.factStop - task.planStop, "tip.later", "tip.earlier")}`);
+      parts.push(`${t("tip.durDiff")} ${diff(total(fact) - total(plan), "tip.longer", "tip.shorter")}`);
+    }
+    row(t("tip.vsPlan"), parts.join(" / "), "");
+  }
+
+  // ---- Enhanced: hour scale settings ------------------------------------------------------------------------------
+  // Plugin defaults, then this chart's YAML (timeStep, snap, workingHours), then what was chosen on its toolbar.
+  timeConfig() {
+    const st = this.plugin.state;
+    const own = this.opts?.time ?? {};
+    const mine = this.view().time ?? {};
+    const pick = (k, fallback) => mine[k] ?? own[k] ?? fallback;
+    const ws = parseClock(st.workStart) ?? 480;
+    const we = parseClock(st.workEnd) ?? 1080;
+    let work = pick("work", { start: ws, end: we });
+    if (!(work.end > work.start)) work = { start: 480, end: 1080 };
+    const bs = parseClock(st.breakStart);
+    const be = parseClock(st.breakEnd);
+    return {
+      step: pick("step", st.timeStep ?? 30), snap: pick("snap", st.timeSnap ?? 15), work,
+      breaks: pick("breaks", bs != null && be != null && be > bs ? [[bs, be]] : []),
+      nonWorking: pick("nonWorking", st.nonWorking ?? "shade"), showBreaks: pick("showBreaks", st.showBreaks !== false), hideOffDays: pick("hideOffDays", !!st.hideOffDays),
+      now: this.now, offDay: this.offDayTest(),
+    };
+  }
+
+  // Is a date a day off (Saturday, Sunday, public or company holiday, as the calendar settings say)?
+  offDayTest() {
+    if (this._offDay) return this._offDay;
+    const st = this.plugin.state;
+    const years = new Map();
+    this._offDay = (d) => {
+      const dow = d.getUTCDay();
+      if ((dow === 6 && st.saturday) || (dow === 0 && st.sunday)) return true;
+      const y = d.getUTCFullYear();
+      if (!years.has(y)) years.set(y, holidayMap(new Date(Date.UTC(y, 0, 1)), new Date(Date.UTC(y + 1, 0, 1)), { japan: !!st.japaneseHolidays, company: this.plugin.companyHolidays() }));
+      return years.get(y).has(isoDay(d));
+    };
+    return this._offDay;
+  }
+
+  // The block options as drawn: the YAML's, with the hour scale settings worked out.
+  drawOpts() {
+    return { ...this.opts, time: this.timeConfig() };
+  }
+
+  setTimeOption(patch) {
+    const cur = { ...(this.view().time ?? {}) };
+    for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete cur[k]; else cur[k] = v; }
+    this.view({ time: Object.keys(cur).length ? cur : undefined });
+    this.draw();
+  }
+
+  openTimeSettings(anchor) {
+    this.openPopover(anchor ?? this.btn?.time ?? { x: 100, y: 100 }, "is-time", (p) => {
+      const cfg = this.timeConfig();
+      p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("tm.title") });
+      const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
+      const select = (label, items, value, onChange) => {
+        const sel = field(label).createEl("select");
+        for (const [v, text] of items) sel.createEl("option", { value: String(v), text });
+        sel.value = String(value);
+        sel.addEventListener("change", () => onChange(sel.value));
+        return sel;
+      };
+      select(t("tm.step"), TIME_STEP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.step, (v) => this.setTimeOption({ step: Number(v) }));
+      select(t("tm.snap"), SNAP_CHOICES.map((n) => [n, t("tm.min", { n })]), cfg.snap, (v) => this.setTimeOption({ snap: Number(v) }));
+      select(t("tm.nonWorking"), [["normal", t("tm.normal")], ["shade", t("tm.shade")], ["hide", t("tm.hide")]], cfg.nonWorking, (v) => this.setTimeOption({ nonWorking: v }));
+      const pair = (label, a, b, onChange) => {
+        const r = field(label);
+        const x = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.start")}` } });
+        r.createSpan({ text: "–" });
+        const y = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.end")}` } });
+        x.value = a == null ? "" : clockText(a);
+        y.value = b == null ? "" : clockText(b);
+        const go = () => onChange(parseClock(x.value), parseClock(y.value));
+        x.addEventListener("change", go);
+        y.addEventListener("change", go);
+      };
+      pair(t("tm.work"), cfg.work.start, cfg.work.end, (a, b) => { if (a != null && b != null && b > a) this.setTimeOption({ work: { start: a, end: b } }); });
+      pair(t("tm.break"), cfg.breaks[0]?.[0], cfg.breaks[0]?.[1], (a, b) => this.setTimeOption({ breaks: a != null && b != null && b > a ? [[a, b], ...cfg.breaks.slice(1)] : cfg.breaks.slice(1) }));
+      const check = (label, value, key) => {
+        const r = field(label);
+        const c = r.createEl("input", { type: "checkbox", attr: { "aria-label": label } });
+        c.checked = !!value;
+        c.addEventListener("change", () => this.setTimeOption({ [key]: c.checked }));
+      };
+      check(t("tm.showBreaks"), cfg.showBreaks, "showBreaks");
+      check(t("tm.hideOffDays"), cfg.hideOffDays, "hideOffDays");
+      p.createDiv({ cls: "epq-time-note", text: t("tm.note") });
+      p.createEl("button", { cls: "epq-pop-wide", text: t("tm.defaults") }).addEventListener("click", () => { this.closePopover(); this.view({ time: undefined }); this.draw(); });
+    });
   }
 
   // ---- Per-chart view state -----------------------------------------------------------------------------------------
@@ -373,9 +486,11 @@ class GanttBlock extends MarkdownRenderChild {
       const st = this.plugin.state;
       const size = this.sizes();
       const shade = this.holidays();
+      const opts = this.drawOpts();
+      this.blockEl?.toggleClass("is-hour-scale", this.state.scale === "hour");
       let holidays = null;
       if (shade) {
-        const axis = makeAxis(this.visible, this.today, this.state.scale, this.opts.padding, this.state.ppd ?? undefined, (this.opts.markers ?? []).map((m) => m.date));
+        const axis = makeAxis(this.visible, this.today, this.state.scale, this.opts.padding, this.state.ppd ?? undefined, (this.opts.markers ?? []).map((m) => m.date), opts.time);
         holidays = holidayMap(axis.start, axis.end, { japan: !!st.japaneseHolidays, company: this.plugin.companyHolidays() });
       }
       this.holidayMap = holidays;
@@ -385,8 +500,9 @@ class GanttBlock extends MarkdownRenderChild {
         collapsed: this.collapsed,
         scale: this.state.scale,
         mode: this.state.mode,
-        opts: this.opts,
+        opts,
         today: this.today,
+        now: this.now,
         patternId: `${this.id}-hatch`,
         columns: visibleColumns(this.available, this.layout),
         showTable: this.showTable,
@@ -411,7 +527,7 @@ class GanttBlock extends MarkdownRenderChild {
         onResize: (id, px, final) => this.setWidth(id, px, final),
         onResetWidth: (id) => this.resetWidth(id),
         onActivate: (id) => this.plugin.activateTask(this, id),
-        onBarDrag: editable ? (id, which, dS, dE) => this.dragBar(id, which, dS, dE) : null,
+        onBarDrag: editable ? (id, which, change) => this.dragBar(id, which, change) : null,
         onBarOpen: (id, e) => (editable ? this.openQuickEdit(id, e) : this.plugin.activateTask(this, id)),
         onContextMenu: (e, id) => this.taskMenu(e, id),
         onRename: editable ? (id, name) => this.edit((c) => { this.rowOf(c, id).label = name; }) : null,
@@ -478,7 +594,9 @@ class GanttBlock extends MarkdownRenderChild {
       if (carry.full) this.wantFull = true;
     }
     this.today = todayUtc();
-    const tasks = buildTasks(doc.rows, this.today);
+    this.now = nowWall(); // wall clock (see datetime.js): open timed ranges run to it, the hour scale's "now" line
+    this._offDay = null;
+    const tasks = buildTasks(doc.rows, this.today, null, [], 0, this.now);
     const view = this.view();
     this.state = {
       scale: SCALES.includes(view.scale) ? view.scale : opts.scale,
@@ -944,8 +1062,9 @@ class GanttBlock extends MarkdownRenderChild {
       columns: this.showTable ? visibleColumns(this.available, this.layout) : [],
       scale: this.state.scale,
       mode: this.state.mode,
-      opts: this.opts,
+      opts: this.drawOpts(),
       today: this.today,
+      now: this.now,
       density,
       fit: density === "print" ? { width: printDesignWidth(out.orientation), minTimeline: 360 } : null,
       measure: this.measurer(),
@@ -1053,7 +1172,7 @@ class GanttBlock extends MarkdownRenderChild {
   async exportCsv() {
     try {
       // A BOM so Excel opens Japanese text correctly.
-      const csv = `﻿${buildCsv(this.tasks, visibleColumns(this.available, this.layout), this.today)}`;
+      const csv = `﻿${buildCsv(this.tasks, visibleColumns(this.available, this.layout), this.today, this.now)}`;
       await this.deliver(new Blob([csv], { type: "text/csv;charset=utf-8" }), exportFileName(this.chartTitle(), "csv", this.today));
     } catch (e) {
       console.error(e);
@@ -1173,9 +1292,19 @@ class GanttBlock extends MarkdownRenderChild {
     const view = this.hostEl?.querySelector(".epq-chart")?.clientWidth ?? 800;
     const avail = Math.max(200, view - (host?.nameW ?? 200) - (host?.detailW ?? 0) - 4);
     const marks = (this.opts.markers ?? []).map((m) => m.date);
+    if (this.state.scale === "hour") {
+      // The hour scale stays the hour scale: stretch or squeeze the hours so every task fits.
+      const axis = makeAxis(this.visible, this.today, "hour", this.opts.padding, undefined, marks, this.timeConfig());
+      const pph = Math.max(2, (axis.pph * avail) / Math.max(1, axis.width));
+      this.state.ppd = pph;
+      this.view({ ppd: pph });
+      this.draw(false, { left: 0, top: this.scrollPos?.top ?? 0 });
+      this.syncButtons();
+      return;
+    }
     let chosen = "year";
     let ppd = null;
-    for (const scale of SCALES) {
+    for (const scale of SCALES.filter((x) => x !== "hour")) {
       const axis = makeAxis(this.visible, this.today, scale, this.opts.padding, undefined, marks);
       const days = (axis.end - axis.start) / DAY;
       if (days * PPD[scale] <= avail || scale === "year") { chosen = scale; ppd = avail / days; break; }
@@ -1252,6 +1381,11 @@ class GanttBlock extends MarkdownRenderChild {
         this.buttons.scale[s] = b;
         b.addEventListener("click", () => this.setScale(s));
       }
+      // Hour scale settings (ticks, snap, working hours): shown while the hour scale is on.
+      const tb = bar.createEl("button", { cls: "epq-tb-btn is-icon epq-time-btn", attr: { "aria-label": t("tip.timeSettings"), title: t("tip.timeSettings") } });
+      setIcon(tb, "clock");
+      tb.addEventListener("click", () => this.openTimeSettings(tb));
+      this.btn.time = tb;
     }
     if (shown.has("mode")) {
       const g = group("epq-seg-group");
@@ -1290,6 +1424,10 @@ class GanttBlock extends MarkdownRenderChild {
       for (const s of SCALES) menu.addItem((it) => it.setTitle(t(`tb.${s}`)).setChecked(this.state.scale === s).onClick(() => this.setScale(s)));
       menu.addSeparator();
     }
+    if (this.state.scale === "hour") {
+      menu.addItem((it) => it.setTitle(t("tm.title")).setIcon("clock").onClick(() => this.openTimeSettings(this.btn?.time?.isConnected && !this.btn.time.classList.contains("is-hidden") ? this.btn.time : { x: evt.clientX, y: evt.clientY })));
+      menu.addSeparator();
+    }
     if (!shown.has("mode")) {
       for (const [m, key] of MODES) menu.addItem((it) => it.setTitle(t(key)).setChecked(this.state.mode === m).onClick(() => this.setMode(m)));
       menu.addSeparator();
@@ -1316,6 +1454,8 @@ class GanttBlock extends MarkdownRenderChild {
     }
     this.btn?.table?.toggleClass("is-active", !!this.showTable);
     this.btn?.fit?.toggleClass("is-active", !!this.state.ppd);
+    this.btn?.time?.toggleClass("is-hidden", this.state.scale !== "hour");
+    this.btn?.time?.toggleClass("is-active", !!this.view().time);
     if (this.btn?.sort) {
       this.btn.sort.toggleClass("is-active", !!this.sort);
       const lab = this.btn.sort.querySelector(".epq-btn-label");
@@ -1375,6 +1515,12 @@ class GanttBlock extends MarkdownRenderChild {
       if (s.sunday || s.japaneseHolidays) item(days, "sw sw-day epq-day-sunday", t("lg.sunday"));
       if (this.plugin.companyHolidays().length) item(days, "sw sw-day epq-day-company", t("lg.companyHoliday"));
     }
+
+    // Hour scale only (hidden by CSS on the other scales).
+    const hours = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-hour" });
+    item(hours, "sw sw-off", t("lg.offHours"));
+    item(hours, "sw sw-break", t("lg.break"));
+    item(hours, "sw sw-squeezed", t("lg.squeezed"));
 
     const note = legend.createDiv({ cls: "epq-gantt-legend-note" });
     note.createSpan({ text: t("lg.note1") });
@@ -1452,6 +1598,15 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   newRow() {
+    if (this.state.scale === "hour") {
+      // On the hour scale a new task is timed: one hour from the next half hour (or from the start of the working day).
+      const cfg = this.timeConfig();
+      const step = 30 * MINUTE;
+      let start = Math.ceil(+this.now / step) * step;
+      const mins = Math.round((start % 86400000) / MINUTE);
+      if (mins < cfg.work.start || mins + 60 > cfg.work.end) start = start - mins * MINUTE + (mins < cfg.work.start ? 0 : 86400000) + cfg.work.start * MINUTE;
+      return { ...emptyRow(t("cm.newTask")), plan: [[dateTimeText(new Date(start), true), "1h"]] };
+    }
     const start = this.today;
     return { ...emptyRow(t("cm.newTask")), plan: [[isoDate(start), isoDate(addDays(start, 4))]] };
   }
@@ -1488,7 +1643,8 @@ class GanttBlock extends MarkdownRenderChild {
     this.edit((c) => { ops.remove(c.rows, pathFromId(id)); });
   }
 
-  dragBar(id, { fact, seg }, dS, dE) {
+  // change: { dS, dE } whole days (date-only range) or { start, stop } instants (timed range); see chart.js.
+  dragBar(id, { fact, seg }, change) {
     const task = this.info.get(id);
     if (!task) return;
     const segs = fact ? factSegsOf(task) : planSegsOf(task);
@@ -1497,10 +1653,11 @@ class GanttBlock extends MarkdownRenderChild {
     this.edit((c) => {
       const row = this.rowOf(c, id);
       const ranges = fact ? row.fact : row.plan;
-      const k = rawIndex(ranges, target, { fact, today: this.today });
+      const k = rawIndex(ranges, target, { fact, today: this.today, now: this.now });
       if (k < 0) return false;
       const open = fact && k === ranges.length - 1 && (ranges[k][1] == null || ranges[k][1] === "");
-      ranges[k] = shiftRange(ranges[k], dS, dE, { open, today: this.today });
+      if (change.dS != null) ranges[k] = shiftRange(ranges[k], change.dS, change.dE, { open, today: this.today });
+      else ranges[k] = writeRange(ranges[k], new Date(change.start), change.stop, true, { open });
     });
   }
 
@@ -1571,6 +1728,8 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   // Double-click a bar: name, dates, progress and colour in a small panel, without leaving the chart.
+  // Enhanced: on the hour scale, or for a task that already has times, each range also gets times and (for one range)
+  // a duration; the duration and the end follow each other, and the elapsed and working time are shown.
   openQuickEdit(id, evt) {
     let canon;
     try { canon = canonWithIds(parseYaml(normalizeYaml(this.source))); } catch { return; }
@@ -1578,31 +1737,84 @@ class GanttBlock extends MarkdownRenderChild {
     const task = this.info.get(id);
     if (!row || !task) return;
     const today = this.today;
+    const withTime = this.state.scale === "hour" || !!task.timed;
+    const cfg = withTime ? this.timeConfig() : null;
     const first = (ranges, fact) => {
       if (ranges.length > 1) return { multi: true };
       const r = ranges[0];
-      if (!r) return { start: "", end: "" };
+      if (!r) return { start: "", end: "", startTime: "", endTime: "", span: "" };
       const open = fact && (r[1] == null || r[1] === "");
-      const x = resolveRange(r, { open: false, today });
-      return { start: x ? isoDate(x.start) : "", end: open ? "" : x ? isoDate(x.end) : "", raw: r };
+      const x = resolveRange(r, { open: false, today, now: this.now });
+      if (!x) return { start: "", end: "", startTime: "", endTime: "", span: "", raw: r };
+      const span = !open && typeof r[1] === "string" && parseSpan(r[1]) ? r[1] : "";
+      if (!x.timed) return { start: isoDate(x.start), end: open ? "" : isoDate(x.end), startTime: "", endTime: "", span, raw: r };
+      const point = r.length < 2 || r[1] === ""; // a lone date and time: a milestone, or an open actual
+      return { start: isoDate(x.start), startTime: fmtClock(x.start), end: point ? "" : isoDate(new Date(x.stop)), endTime: point ? "" : fmtClock(x.stop), span, raw: r };
     };
     const plan = first(row.plan, false);
     const fact = first(row.fact, true);
     const inputs = {};
-    const pop = this.openPopover({ x: evt.clientX, y: evt.clientY }, "is-quick", (p) => {
+    // "2026-12-21" + "08:30" -> instant (ms), or null.
+    const instant = (date, time) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+      const day = Date.parse(`${date}T00:00:00Z`);
+      const m = parseClock(time);
+      return Number.isNaN(day) ? null : day + (m ?? 0) * MINUTE;
+    };
+    const pop = this.openPopover({ x: evt.clientX, y: evt.clientY }, `is-quick${withTime ? " is-timed" : ""}`, (p) => {
       p.createDiv({ cls: "epq-pop-head" }).createSpan({ cls: "epq-pop-title", text: t("qe.title") });
-      const field = (label) => { const r = p.createDiv({ cls: "epq-qe-row" }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
+      const field = (label, sub = false) => { const r = p.createDiv({ cls: `epq-qe-row${sub ? " is-sub" : ""}` }); r.createSpan({ cls: "epq-qe-label", text: label }); return r; };
       inputs.name = field(t("qe.name")).createEl("input", { type: "text", cls: "epq-qe-name" });
       inputs.name.value = row.label;
       const dates = (label, v, key, isFact) => {
         const r = field(label);
         if (v.multi) { r.createSpan({ cls: "epq-qe-note", text: t("qe.multi") }); return; }
+        if (!withTime) {
+          const a = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.start")}` } });
+          r.createSpan({ text: "–" });
+          const b = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.end")}`, title: isFact ? t("qe.open") : "" } });
+          a.value = v.start;
+          b.value = v.end;
+          inputs[key] = { a, b };
+          return;
+        }
+        // start row, end row, duration row
+        r.createSpan({ cls: "epq-qe-sub", text: t("qe.start") });
         const a = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.start")}` } });
-        r.createSpan({ text: "–" });
-        const b = r.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.end")}`, title: isFact ? t("qe.open") : "" } });
-        a.value = v.start;
-        b.value = v.end;
-        inputs[key] = [a, b];
+        const at = r.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.start")} ${t("qe.time")}`, title: t("qe.timeTip"), step: "60" } });
+        const r2 = field("", true);
+        r2.createSpan({ cls: "epq-qe-sub", text: t("qe.end") });
+        const b = r2.createEl("input", { type: "date", attr: { "aria-label": `${label} ${t("qe.end")}`, title: isFact ? t("qe.open") : "" } });
+        const bt = r2.createEl("input", { type: "time", attr: { "aria-label": `${label} ${t("qe.end")} ${t("qe.time")}`, title: t("qe.timeTip"), step: "60" } });
+        const r3 = field("", true);
+        r3.createSpan({ cls: "epq-qe-sub", text: t("qe.duration") });
+        const dur = r3.createEl("input", { type: "text", attr: { "aria-label": `${label} ${t("qe.duration")}`, placeholder: "2h, 90m" } });
+        const info = r3.createSpan({ cls: "epq-qe-durinfo" });
+        a.value = v.start; at.value = v.startTime; b.value = v.end; bt.value = v.endTime;
+        const showInfo = () => {
+          const s0 = instant(a.value, at.value);
+          let s1 = instant(b.value, bt.value);
+          if (s1 != null && !bt.value && !at.value) s1 += 86400000; // date-only end: the whole end day
+          if (s0 == null || s1 == null || s1 <= s0) { info.textContent = ""; return null; }
+          info.textContent = t("tip.working", { e: durationText(s1 - s0, t), w: durationText(workingMs(s0, s1, { start: cfg.work.start, end: cfg.work.end, breaks: cfg.breaks }, cfg.offDay), t) });
+          return s1 - s0;
+        };
+        const ms = showInfo();
+        dur.value = v.span || (ms != null && (at.value || bt.value) ? spanText(ms) : "");
+        // Editing the end updates the duration; editing the duration (a span like 2h) updates the end.
+        const fromEnd = () => { const d = showInfo(); if (d != null && (at.value || bt.value)) dur.value = spanText(d, dur.value); };
+        for (const el of [a, at, b, bt]) el.addEventListener("input", fromEnd);
+        dur.addEventListener("input", () => {
+          const sp = parseSpan(dur.value);
+          const s0 = instant(a.value, at.value);
+          if (!sp || s0 == null) return;
+          const end = s0 + sp.ms;
+          b.value = isoDay(end);
+          bt.value = fmtClock(end);
+          if (!at.value) at.value = "00:00";
+          showInfo();
+        });
+        inputs[key] = { a, b, at, bt, dur, v };
       };
       if (!task.planDerived || row.plan.length) dates(t("qe.planned"), plan, "plan", false);
       if (!task.factDerived || row.fact.length) dates(t("qe.actual"), fact, "fact", true);
@@ -1629,14 +1841,33 @@ class GanttBlock extends MarkdownRenderChild {
     });
     // null = left as it was; [] = cleared; otherwise one range.
     const range = (v, key) => {
-      const pair = inputs[key];
-      if (!pair) return null;
-      let [a, b] = pair.map((x) => x.value);
-      if (a === v.start && b === v.end) return null;
+      const f = inputs[key];
+      if (!f) return null;
+      if (!f.at) {
+        let [a, b] = [f.a.value, f.b.value];
+        if (a === v.start && b === v.end) return null;
+        if (!a) return [];
+        if (!b) return [[a]];
+        if (b < a) [a, b] = [b, a];
+        return [[a, b]];
+      }
+      const [a, at, b, bt, dur] = [f.a.value, f.at.value.trim(), f.b.value, f.bt.value.trim(), f.dur.value.trim()];
+      if (a === v.start && at === v.startTime && b === v.end && bt === v.endTime && (dur === v.span || !v.span)) return null;
       if (!a) return [];
-      if (!b) return [[a]];
-      if (b < a) [a, b] = [b, a];
-      return [[a, b]];
+      if (!at && !bt) {
+        // no times: a date-only range, as before
+        if (!b) return [[a]];
+        return [b < a ? [b, a] : [a, b]];
+      }
+      const start = `${a} ${(at || "00:00").padStart(5, "0")}`;
+      if (!b) return [[start]];
+      const span = parseSpan(dur);
+      const s0 = instant(a, at);
+      const s1 = instant(b, bt || "00:00") + (bt ? 0 : 86400000);
+      // keep a duration if the range was written with one (or one was typed) and it still matches
+      if (span && s0 + span.ms === s1) return [[start, dur]];
+      if (s1 < s0) return [[`${b} ${(bt || "00:00").padStart(5, "0")}`, start]];
+      return [[start, bt ? `${b} ${bt.padStart(5, "0")}` : b]];
     };
     const save = () => {
       const name = inputs.name.value.trim();
@@ -1712,6 +1943,8 @@ export default class EpqGanttPlugin extends Plugin {
   addCommands() {
     this.addCommand({ id: "insert-sample", name: t("cmd.insertSample"), editorCallback: (editor) => this.insertBlock(editor, sampleYaml()) });
     this.addCommand({ id: "insert-empty", name: t("cmd.insertBlank"), editorCallback: (editor) => this.insertBlock(editor, blankYaml()) });
+    this.addCommand({ id: "insert-day-schedule", name: t("cmd.insertDay"), editorCallback: (editor) => this.insertBlock(editor, dayScheduleYaml()) });
+    this.addCommand({ id: "insert-days-schedule", name: t("cmd.insertDays"), editorCallback: (editor) => this.insertBlock(editor, daysScheduleYaml()) });
     this.addCommand({ id: "new-sample-note", name: t("cmd.newSampleNote"), callback: () => this.createSampleNote() });
   }
 

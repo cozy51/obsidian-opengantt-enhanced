@@ -2,7 +2,8 @@
 import { makeAxis, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
-import { t as tr, fmtDate, weekdayName } from "./i18n.js";
+import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
+import { MINUTE, durationText, segStop } from "./datetime.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ROW_H = 40;
@@ -138,14 +139,27 @@ function dragText(start, end, open) {
   return `${fmtDate(start, "mdw")} – ${fmtDate(end, "mdw")}  ${len}`;
 }
 
-// Drag a bar to move it, or one of its ends to change the start or end date. Snaps to whole days at every scale.
-// Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, startDays, endDays) runs once on release.
+// Enhanced: the label for a timed range while dragging: "12/21（月） 08:30 – 10:00  1時間30分".
+function dragTextTimed(start, stop, open) {
+  if (open) return fmtTimeRange(start, stop, { openWord: tr("tip.nowWord") });
+  return `${fmtTimeRange(start, stop)}  ${durationText(stop - start, tr)}`;
+}
+
+// Drag a bar to move it, or one of its ends to change the start or end. A date-only range snaps to whole days at every
+// scale. A timed range snaps to the chart's snap interval on the hour scale (to whole days on the others), through the
+// axis' own time(px), so hidden (compressed) hours are skipped correctly.
+// Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, change) runs once on release, where change is
+// { dS, dE } in days (date-only) or { start, stop } in ms (timed).
 function enableBarDrag(rect, bar, task, axis, host, ctx) {
   const seg = (bar.fact ? factSegsOf(task) : planSegsOf(task))[bar.seg];
   const derived = bar.fact ? task.factDerived : task.planDerived;
   if (!seg || derived || !ctx.onBarDrag) return;
   rect.classList.add("is-draggable");
   const canEnd = !bar.open;
+  const timed = !!seg.timed;
+  const fine = timed && axis.scale === "hour";
+  const snapMs = (axis.snap ?? 15) * MINUTE;
+  const snap = (ms) => Math.round(ms / snapMs) * snapMs;
   const zone = (e) => {
     const r = rect.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -170,8 +184,12 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
     const bx = bar.x;
     const bw = bar.w;
     const spanDays = Math.round((seg.end - seg.start) / DAY); // end - start, in days
+    const start0 = +seg.start;
+    const stop0 = bar.open ? Math.max(+seg.end, start0) : segStop(seg);
     let dS = 0;
     let dE = 0;
+    let ns = start0;
+    let ne = stop0;
     let moved = false;
     const label = html("div", "epq-drag-label", host);
     label.style.display = "none";
@@ -190,17 +208,24 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
         label.style.display = "";
         doc.body.classList.add(mode === "move" ? "epq-dragging-move" : "epq-dragging-resize");
       }
-      const days = Math.round(dx / axis.ppd);
-      if (mode === "move") { dS = days; dE = days; }
-      else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
-      else { dS = 0; dE = Math.max(days, -spanDays); }
-      const x = bx + dS * axis.ppd;
-      const w = Math.max(5, bw + (dE - dS) * axis.ppd);
+      if (fine) {
+        // Positions -> instants through the axis (which knows about hidden hours), then snap.
+        const minLen = stop0 > start0 ? snapMs : 0;
+        if (mode === "move") { ns = snap(axis.time(axis.x(start0) + dx)); ne = ns + (stop0 - start0); }
+        else if (mode === "start") { ns = Math.min(snap(axis.time(axis.x(start0) + dx)), stop0 - minLen); ne = stop0; }
+        else { ns = start0; ne = Math.max(snap(axis.time(axis.x(stop0) + dx, true)), start0 + minLen); }
+      } else {
+        const days = Math.round(dx / axis.ppd);
+        if (mode === "move") { dS = days; dE = days; }
+        else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
+        else { dS = 0; dE = Math.max(days, -spanDays); }
+        ns = start0 + dS * DAY;
+        ne = stop0 + dE * DAY;
+      }
+      const x = axis.x(ns);
       rect.setAttribute("x", x);
-      rect.setAttribute("width", w);
-      const s = new Date(+seg.start + dS * DAY);
-      const en = new Date(+seg.end + dE * DAY);
-      label.textContent = dragText(s, en, bar.open);
+      rect.setAttribute("width", Math.max(5, axis.x(ne) - x));
+      label.textContent = timed ? dragTextTimed(ns, ne, bar.open) : dragText(new Date(ns), new Date(+seg.end + dE * DAY), bar.open);
       place(ev);
     };
     const up = (ev) => {
@@ -211,10 +236,11 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
       label.remove();
       delete rect.dataset.dragging;
       rect.classList.remove("is-dragging");
-      if (moved && ev && (dS || dE)) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, dS, dE);
+      const changed = ns !== start0 || ne !== stop0;
+      if (moved && ev && changed) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, timed ? { start: ns, stop: ne } : { dS, dE });
       else if (moved) { rect.setAttribute("x", bx); rect.setAttribute("width", bw); }
     };
-    const cancel = () => { dS = 0; dE = 0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
+    const cancel = () => { ns = start0; ne = stop0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
     doc.addEventListener("pointermove", move);
     doc.addEventListener("pointerup", up);
     doc.addEventListener("pointercancel", cancel);
@@ -303,7 +329,8 @@ function enableRowDrag(grip, task, index, body, scroller, rows, rowH, ctx) {
 //        onRowDrop(id, gap) (null = rows can't be dragged right now), rowDragHint }
 export function drawChart(host, ctx) {
   const { tasks, collapsed, scale, mode, opts, today, patternId } = ctx;
-  const env = { today };
+  const now = ctx.now ?? today;
+  const env = { today, now };
   const ROW = ctx.rowH ?? ROW_H;
   const barH = Math.max(6, Math.min(ROW - 4, ctx.barH ?? ROW - BAR_TOP * 2));
   const barTop = (ROW - barH) / 2;
@@ -321,7 +348,8 @@ export function drawChart(host, ctx) {
   const keepTop = old ? old.scrollTop : 0;
   host.textContent = "";
 
-  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts));
+  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts), opts.time);
+  const hour = axis.scale === "hour";
   const totalW = nameW + detailW + axis.width;
   const bodyH = Math.max(1, tasks.length) * ROW;
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -377,9 +405,20 @@ export function drawChart(host, ctx) {
     if (d.name) svg("title", {}, r).textContent = `${fmtDate(d.date, "mdw")} ${d.name}`;
   }
 
+  // Hour scale: non-working time in the time row too, so the header reads like the body.
+  if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: tier, width: o.w, height: tier, class: `epq-off epq-off-${o.kind}` }, hs);
   const hdr = headerShapes(axis, HEAD_H);
-  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: "epq-hline" }, hs);
+  for (const l of hdr.lines) svg("line", { x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, class: `epq-hline${l.day ? " epq-hdaysep" : ""}${l.minor ? " is-minor" : ""}` }, hs);
   for (const t of hdr.texts) {
+    // Hour scale: each date label takes the colour of its day (Saturday blue, Sunday and holidays red).
+    if (hour && t.top && t.date) {
+      const kind = dayKind.get(+t.date)?.kind ?? (t.date.getUTCDay() === 0 ? "sunday" : t.date.getUTCDay() === 6 ? "saturday" : "");
+      const g = svg("g", { class: `epq-hdaytext${kind ? ` is-${kind}` : ""}` }, hs);
+      svg("text", { x: t.x, y: t.y, class: "epq-htext epq-htop" }, g).textContent = t.text;
+      const hol = dayKind.get(+t.date);
+      svg("title", {}, g).textContent = `${fmtDate(t.date, "ymdw")}${hol?.name ? ` ${hol.name}` : ""}`;
+      continue;
+    }
     // Day scale: the date over its weekday ("17" / "木"), Saturday blue, Sunday and holidays red.
     if (scale === "day" && !t.top && axis.ppd >= 18) {
       const cell = axis.bottom.find((b) => Math.abs((b.from + b.to) / 2 - t.x) < 0.5);
@@ -417,7 +456,7 @@ export function drawChart(host, ctx) {
     if (ctx.selectedId === t.id) row.classList.add("is-selected");
     // Name colouring: "tree" gives every branch its own family colour and shows status as a dot; "status" colours the
     // text by status; "none" leaves it plain.
-    const status = taskStatus(t, today);
+    const status = taskStatus(t, today, now);
     const mode_ = opts.nameColors ?? "tree";
     const nc = html("div", `epq-nc${mode_ === "status" ? ` epq-st-${status}` : ""}`, row);
     nc.style.width = `${nameW}px`;
@@ -483,7 +522,19 @@ export function drawChart(host, ctx) {
   } else {
     for (const w of weekendSpans(axis, opts)) svg("rect", { x: w.x, y: 0, width: w.w, height: bodyH, class: "epq-weekend" }, bs);
   }
-  for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: "epq-grid" }, bs);
+  if (hour) for (const o of axis.offSpans) svg("rect", { x: o.x, y: 0, width: o.w, height: bodyH, class: `epq-off epq-off-${o.kind}` }, bs);
+  for (const b of axis.bottom) svg("line", { x1: b.to, x2: b.to, y1: 0, y2: bodyH, class: b.minor ? "epq-grid is-minor" : "epq-grid" }, bs);
+  if (hour) {
+    // A clear line between days, and a seam wherever hidden time was cut out of the axis.
+    for (const d of axis.top) if (d.from > 0) svg("line", { x1: d.from, x2: d.from, y1: 0, y2: bodyH, class: "epq-daysep" }, bs);
+    for (const sm of axis.seams) {
+      const g = svg("g", { class: `epq-seam epq-seam-${sm.kind}` }, bs);
+      svg("rect", { x: sm.x - 2, y: 0, width: 4, height: bodyH, class: "epq-seam-hit" }, g);
+      svg("line", { x1: sm.x - 1.5, x2: sm.x - 1.5, y1: 0, y2: bodyH }, g);
+      svg("line", { x1: sm.x + 1.5, x2: sm.x + 1.5, y1: 0, y2: bodyH }, g);
+      svg("title", {}, g).textContent = `${fmtTimeRange(sm.from, sm.to)} (${tr("tm.hide")})`;
+    }
+  }
   tasks.forEach((t, i) => {
     const y = i * ROW;
     if (ctx.selectedId === t.id) svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowsel" }, bs);
@@ -505,6 +556,7 @@ export function drawChart(host, ctx) {
     const y = b.row * ROW;
     const attrs = { x: b.x, y: y + b.y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar epq-bar-${b.kind}`, "data-task": b.id };
     if (b.kind === "actual") attrs.class += opts.hatch ? " is-hatched" : " is-solid";
+    if (b.squeezed) attrs.class += " is-squeezed"; // runs through hidden non-working time
     const r = svg("rect", attrs, bs);
     if (b.kind === "actual" && opts.hatch) r.style.fill = `url(#${b.color ? colorIds.get(b.color) : patternId})`;
     if (b.color) {
@@ -559,7 +611,9 @@ export function drawChart(host, ctx) {
     const view = scroller.clientWidth || host.clientWidth || 800;
     // Bring today to the middle of the timeline. Snap so the timeline starts flush against the name column (no
     // half-hidden detail column); scroll left to see the detail columns.
-    const want = detailW + axis.todayX - (view - nameW) * 0.5;
+    // Hour scale with "now" on another day: start at the first task instead (a little before it).
+    const away = hour && !axis.nowInside && bars.length;
+    const want = away ? detailW + Math.min(...bars.map((b) => b.x)) - 40 : detailW + axis.todayX - (view - nameW) * 0.5;
     scroller.scrollLeft = want < detailW / 2 ? 0 : Math.max(detailW, want);
     scroller.scrollTop = keepTop;
   };

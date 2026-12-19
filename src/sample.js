@@ -45,6 +45,65 @@ export function blankYaml(today = localToday()) {
   return ["rows:", `  - label: ${t("smp.task1")}`, `    plan: [${iso(today)}, 5d]`].join("\n");
 }
 
+// ---- Enhanced: schedules with times (scale: hour) ---------------------------------------------------------------------
+const at = (day, n, hhmm) => `"${iso(new Date(+day + n * DAY))} ${hhmm}"`;
+const HOURS_HEAD = (title, extra = []) => [
+  `title: ${title}`,
+  "scale: hour",
+  "timeStep: 30m",
+  "workingHours:",
+  '  start: "08:00"',
+  '  end: "18:00"',
+  "  breaks:",
+  '    - ["12:00", "13:00"]',
+  ...extra,
+  "rows:",
+];
+
+// One working day, task after task. Every value can be changed afterwards (dates, times, durations).
+export function dayScheduleYaml(today = localToday()) {
+  return [
+    ...HOURS_HEAD(t("smp.dayTitle")),
+    `  - label: ${t("smp.mail")}`,
+    `    plan: [${at(today, 0, "08:30")}, 30m]`,
+    `  - label: ${t("smp.design2")}`,
+    `    plan: [${at(today, 0, "09:00")}, 2h]`,
+    `  - label: ${t("smp.dreview")}`,
+    `    plan: [${at(today, 0, "11:00")}, 1h]`,
+    `  - label: ${t("smp.drawing")}`,
+    `    plan: [${at(today, 0, "13:00")}, 2h]`,
+    `  - label: ${t("smp.perf")}`,
+    `    plan: [${at(today, 0, "15:00")}, 90m]`,
+    `  - label: ${t("smp.docs")}`,
+    `    plan: [${at(today, 0, "16:30")}, 1h]`,
+  ].join("\n");
+}
+
+// Several days (3 by default): one parent row per day, so a day is added by copying a day's rows. Non-working hours
+// are hidden (compressed); an overnight endurance test shows how work across the night still appears.
+export function daysScheduleYaml(today = localToday(), days = 3) {
+  const n = Math.max(1, Math.min(31, Math.round(days)));
+  const lines = HOURS_HEAD(t("smp.daysTitle"), ["  hideNonWorkingHours: true"]);
+  const day = (i) => [`  - label: ${t("smp.dayN", { n: i + 1 })}`, "    children:"];
+  const task = (label, plan, extra = []) => [`      - label: ${label}`, `        plan: [${plan}]`, ...extra.map((x) => `        ${x}`)];
+  // First day: preparation and a function check. Middle days: evaluation, and an endurance test running overnight into
+  // the next day. Last day: results and the report.
+  for (let i = 0; i < n; i++) {
+    lines.push(...day(i));
+    if (i === 0) {
+      lines.push(...task(t("smp.prep"), `${at(today, i, "08:30")}, ${at(today, i, "10:00")}`, [`fact: [${at(today, i, "08:35")}, ${at(today, i, "10:15")}]`, "progress: 100"]));
+      lines.push(...task(t("smp.check"), `${at(today, i, "10:00")}, 2h`));
+    } else if (i < n - 1) {
+      lines.push(...task(t("smp.perf"), `${at(today, i, "09:00")}, 90m`));
+      lines.push(...task(t("smp.endurance"), `${at(today, i, "13:00")}, ${at(today, i + 1, "10:00")}`));
+    } else {
+      lines.push(...task(t("smp.results"), `${at(today, i, "10:00")}, 2h`));
+      lines.push(...task(t("smp.report"), `${at(today, i, "13:00")}, 3h`));
+    }
+  }
+  return lines.join("\n");
+}
+
 export function fence(yaml, lang = "gantt") {
   return "```" + lang + "\n" + yaml + "\n```\n";
 }

@@ -5,12 +5,31 @@
 // A layout is { order: [every column id, in display order], shown: Set of ids }.
 import { DAY, taskStatus } from "./timeline.js";
 import { normKey, planSegsOf, factSegsOf } from "./model.js";
-import { t as tr, fmtDate, getLocale } from "./i18n.js";
+import { t as tr, fmtDate, getLocale, fmtClock } from "./i18n.js";
+import { segStop, durationText, dateTimeText } from "./datetime.js";
 
 export function fmt(d) {
   return d ? fmtDate(d, getLocale() === "ja" ? "ymd" : "ymdShort") : "–";
 }
 export const iso = (d) => (d ? d.toISOString().slice(0, 10) : "");
+// Enhanced: a date with its time when the range has one ("26/12/21 08:30").
+const fmtAt = (d, timed) => (d && timed ? `${fmt(d)} ${fmtClock(d)}` : fmt(d));
+const isoAt = (d, timed) => (d ? dateTimeText(d, timed) : "");
+// Time covered by timed ranges, overlaps counted once (ms).
+function coveredMs(segs) {
+  let total = 0;
+  let cur = null;
+  for (const s of [...segs].sort((a, b) => a.start - b.start)) {
+    const a = +s.start;
+    const b = segStop(s);
+    if (cur && a <= cur[1]) cur[1] = Math.max(cur[1], b);
+    else { if (cur) total += cur[1] - cur[0]; cur = [a, b]; }
+  }
+  return cur ? total + cur[1] - cur[0] : 0;
+}
+const anyTimed = (segs) => segs.some((s) => s.timed);
+const durCell = (segs) => (segs.length ? durationText(coveredMs(segs), tr) : "–");
+const durRaw = (segs) => (segs.length ? Math.round((coveredMs(segs) / 3600000) * 100) / 100 : ""); // hours
 
 const inclusiveDays = (a, b) => Math.round((b - a) / DAY) + 1;
 const plural = (n) => tr("cell.days", { n });
@@ -19,8 +38,17 @@ const plural = (n) => tr("cell.days", { n });
 // to the planned end; an unfinished one that is past its planned end counts up to today.
 export function varianceDays(t, today) {
   if (!t.datePlannedEnd) return null;
+  if (t.timed) return null; // timed tasks: see varianceMs
   if (t.dateActualStart && !t.factOpen) return Math.round((t.dateActualEnd - t.datePlannedEnd) / DAY);
   if (today > t.datePlannedEnd) return Math.round((today - t.datePlannedEnd) / DAY);
+  return null;
+}
+
+// Enhanced: the same for a task with times, in ms (finished: actual end - planned end; overdue: now - planned end).
+export function varianceMs(t, now) {
+  if (!t.datePlannedEnd || !t.timed) return null;
+  if (t.dateActualStart && !t.factOpen) return t.factStop - t.planStop;
+  if (+now >= t.planStop) return +now - t.planStop;
   return null;
 }
 
@@ -55,8 +83,8 @@ export function actualDays(t, today) {
 
 // "7 Sep 26 – 12 Sep 26; 21 Sep 26 – 25 Sep 26" for the table; "2026-09-07..2026-09-12; ..." for CSV.
 // An open last range reads "7 Sep 26 – ongoing".
-const rangeText = (s, open) => (open ? `${fmt(s.start)} – ${tr("cell.ongoing")}` : +s.end === +s.start ? fmt(s.start) : `${fmt(s.start)} – ${fmt(s.end)}`);
-const rangeRaw = (s, open) => `${iso(s.start)}..${open ? "" : iso(s.end)}`;
+const rangeText = (s, open) => (open ? `${fmtAt(s.start, s.timed)} – ${tr("cell.ongoing")}` : +s.end === +s.start ? fmtAt(s.start, s.timed) : `${fmtAt(s.start, s.timed)} – ${fmtAt(s.end, s.timed)}`);
+const rangeRaw = (s, open) => `${isoAt(s.start, s.timed)}..${open ? "" : isoAt(s.end, s.timed)}`;
 const planRanges = (t) => planSegsOf(t).map((s) => rangeText(s, false)).join("; ");
 const actualRanges = (t) => factSegsOf(t).map((s) => rangeText(s, s.open)).join("; ");
 
@@ -68,24 +96,29 @@ const dayText = (n) => (n == null ? "–" : plural(n));
 // The columns the table has always had come first and keep their exact widths.
 const BUILTIN = [
   { id: "progress", label: "Progress", width: 70, get: (t) => (t.dateActualStart || t.progressSet != null ? `${t.progress}%` : "–"), raw: (t) => (t.dateActualStart || t.progressSet != null ? t.progress : "") },
-  { id: "planStart", label: "Start planned", width: 92, get: (t) => fmt(t.datePlannedStart), raw: (t) => iso(t.datePlannedStart) },
-  { id: "planEnd", label: "End planned", width: 92, get: (t) => fmt(t.datePlannedEnd), raw: (t) => iso(t.datePlannedEnd) },
-  { id: "actualStart", label: "Start actual", width: 92, get: (t) => fmt(t.dateActualStart), raw: (t) => iso(t.dateActualStart) },
-  { id: "actualEnd", label: "End actual", width: 92, get: (t) => (t.factOpen ? tr("cell.ongoing") : fmt(t.dateActualEnd)), raw: (t) => (t.factOpen ? "" : iso(t.dateActualEnd)) },
-  { id: "planDays", label: "Planned days", width: 112, get: (t) => dayText(plannedDays(t)), raw: (t) => plannedDays(t) ?? "" },
-  { id: "actualDays", label: "Actual days", width: 104, get: (t, e) => dayText(actualDays(t, e.today)), raw: (t, e) => actualDays(t, e.today) ?? "" },
+  { id: "planStart", label: "Start planned", width: 92, get: (t) => fmtAt(t.datePlannedStart, planSegsOf(t)[0]?.timed), raw: (t) => isoAt(t.datePlannedStart, planSegsOf(t)[0]?.timed) },
+  { id: "planEnd", label: "End planned", width: 92, get: (t) => fmtAt(t.datePlannedEnd, t.planEndTimed), raw: (t) => isoAt(t.datePlannedEnd, t.planEndTimed) },
+  { id: "actualStart", label: "Start actual", width: 92, get: (t) => fmtAt(t.dateActualStart, factSegsOf(t)[0]?.timed), raw: (t) => isoAt(t.dateActualStart, factSegsOf(t)[0]?.timed) },
+  { id: "actualEnd", label: "End actual", width: 92, get: (t) => (t.factOpen ? tr("cell.ongoing") : fmtAt(t.dateActualEnd, t.factEndTimed)), raw: (t) => (t.factOpen ? "" : isoAt(t.dateActualEnd, t.factEndTimed)) },
+  // Timed tasks show (and export, in hours) how long they take instead of a day count.
+  { id: "planDays", label: "Planned days", width: 112, get: (t) => (anyTimed(planSegsOf(t)) ? durCell(planSegsOf(t)) : dayText(plannedDays(t))), raw: (t) => (anyTimed(planSegsOf(t)) ? durRaw(planSegsOf(t)) : plannedDays(t) ?? ""), sort: (t) => (anyTimed(planSegsOf(t)) ? coveredMs(planSegsOf(t)) / DAY : plannedDays(t)) },
+  { id: "actualDays", label: "Actual days", width: 104, get: (t, e) => (anyTimed(factSegsOf(t)) ? durCell(factSegsOf(t)) : dayText(actualDays(t, e.today))), raw: (t, e) => (anyTimed(factSegsOf(t)) ? durRaw(factSegsOf(t)) : actualDays(t, e.today) ?? ""), sort: (t, e) => (anyTimed(factSegsOf(t)) ? coveredMs(factSegsOf(t)) / DAY : actualDays(t, e.today)) },
   {
     id: "variance", label: "Variance", width: 84,
     get: (t, e) => {
+      if (t.timed) {
+        const ms = varianceMs(t, e.now ?? e.today);
+        return ms == null ? "–" : Math.abs(ms) < 60000 ? tr("cell.onTime") : `${ms > 0 ? "+" : "\u2212"}${durationText(Math.abs(ms), tr)}`;
+      }
       const v = varianceDays(t, e.today);
       return v == null ? "–" : v === 0 ? tr("cell.onTime") : `${v > 0 ? "+" : "\u2212"}${tr("cell.days", { n: Math.abs(v) })}`;
     },
-    raw: (t, e) => varianceDays(t, e.today) ?? "",
+    raw: (t, e) => (t.timed ? (varianceMs(t, e.now ?? e.today) == null ? "" : Math.round((varianceMs(t, e.now ?? e.today) / DAY) * 1000) / 1000) : varianceDays(t, e.today) ?? ""),
   },
   {
-    id: "status", label: "Status", width: 128, sort: (t, e) => STATUS_RANK[taskStatus(t, e.today)],
-    get: (t, e) => STATUS_TEXT[taskStatus(t, e.today)],
-    cls: (t, e) => `epq-st-${taskStatus(t, e.today)}`,
+    id: "status", label: "Status", width: 128, sort: (t, e) => STATUS_RANK[taskStatus(t, e.today, e.now)],
+    get: (t, e) => STATUS_TEXT[taskStatus(t, e.today, e.now)],
+    cls: (t, e) => `epq-st-${taskStatus(t, e.today, e.now)}`,
   },
   { id: "tags", label: "Tags", width: 150, get: (t) => (t.tags ?? []).join(", "), raw: (t) => (t.tags ?? []).join("; ") },
   { id: "notes", label: "Notes", width: 190, get: (t) => t.notes.replace(/\s+/g, " ").trim(), raw: (t) => t.notes },

@@ -49,7 +49,20 @@ export const DEFAULT_SETTINGS = {
   holidayNames: true,
   companyHolidays: "",
   customCss: "",
+  // Enhanced: hour scale defaults (each chart can override them in its YAML or from its toolbar)
+  timeStep: 30,
+  timeSnap: 15,
+  workStart: "08:00",
+  workEnd: "18:00",
+  breakStart: "12:00",
+  breakEnd: "13:00",
+  nonWorking: "shade", // normal | shade | hide
+  showBreaks: true,
+  hideOffDays: false,
 };
+
+export const TIME_STEP_CHOICES = [5, 10, 15, 30, 60];
+export const SNAP_CHOICES = [1, 5, 10, 15, 30, 60];
 
 export const LIMITS = { rowHeight: [24, 80], fontSize: [10, 20], nameWidth: [0, 900], barHeight: [6, 70], barRadius: [0, 20] };
 export const clampSetting = (k, v) => {
@@ -77,10 +90,14 @@ const L = {
     calendar: "Calendar", shade: "Shade holidays", shadeDesc: "Colour Saturdays, Sundays, public and company holidays (day and week scales). Only the shading changes; dates are not affected.",
     sat: "Saturday", sun: "Sunday", jp: "Japanese public holidays", names: "Show holiday names", company: "Company holidays",
     companyDesc: "One per line: 2026-12-29, 2026-12-29..2027-01-03 Year-end, or 12-29..01-03 Year-end (every year).",
+    hours: "Hour scale", hoursDesc: "Defaults for the hour scale. A chart can override them (timeStep, snap, workingHours in its YAML, or the clock button on its toolbar).",
+    timeStep: "Tick interval", timeSnap: "Drag snaps to", workStart: "Working day starts", workEnd: "Working day ends", breakStart: "Lunch break starts", breakEnd: "Lunch break ends",
+    nonWorking: "Non-working hours", nwNormal: "Normal", nwShade: "Shaded", nwHide: "Hidden (compress the time axis)", showBreaks: "Show the lunch break", showBreaksDesc: "Off: hidden when non-working hours are hidden, otherwise not shaded.",
+    hideOffDays: "Hide days off when compressing", hideOffDaysDesc: "Saturdays, Sundays and holidays (as shaded above) disappear when non-working hours are hidden.", minutes: "{n} min", badTime: "Use HH:MM, e.g. 08:30.",
     data: "Saved view settings", views: "Per-chart view settings", viewsDesc: "{n} charts remember their scale, columns, scroll position and more.",
     clearViews: "Clear all", resetAll: "Reset all settings", resetAllDesc: "Back to the defaults. Charts and notes are not changed.", resetDone: "Settings were reset.", cleared: "Saved view settings were cleared.",
     conflict: "The original OpenGantt plugin is also enabled. Both draw ```gantt blocks; disable one of them, or use ```gantt-enhanced blocks.",
-    b_add: "Add task", b_undo: "Undo", b_redo: "Redo", b_edit: "Edit", b_today: "Today", b_fit: "Fit all", b_scale: "Day / Week / Month / Year", b_mode: "Plan / Actual / Both",
+    b_add: "Add task", b_undo: "Undo", b_redo: "Redo", b_edit: "Edit", b_today: "Today", b_fit: "Fit all", b_scale: "Hour / Day / Week / Month / Year", b_mode: "Plan / Actual / Both",
     b_expand: "Expand / collapse all", b_table: "Table", b_columns: "Columns", b_sort: "Sort", b_filter: "Filter tasks", b_legend: "Legend", b_print: "Print", b_export: "Export",
     b_theme: "Theme", b_help: "Help", b_reset: "Reset", b_fullscreen: "Full screen", b_settings: "Settings",
   },
@@ -101,10 +118,14 @@ const L = {
     calendar: "カレンダー", shade: "休日を色分け表示", shadeDesc: "土曜・日曜・祝日・会社休日を色分けします（日・週表示）。表示の色だけが変わり、日付計算には影響しません。",
     sat: "土曜日", sun: "日曜日", jp: "日本の祝日", names: "祝日名を表示", company: "会社休日",
     companyDesc: "1行に1件：2026-12-29、2026-12-29..2027-01-03 年末年始、または 12-29..01-03 年末年始（毎年）。",
+    hours: "時間表示", hoursDesc: "時間表示の初期値です。チャートごとに YAML（timeStep・snap・workingHours）またはツールバーの時計ボタンで変更できます。",
+    timeStep: "目盛り間隔", timeSnap: "ドラッグのスナップ間隔", workStart: "作業開始時刻", workEnd: "作業終了時刻", breakStart: "昼休み開始", breakEnd: "昼休み終了",
+    nonWorking: "非稼働時間の表示", nwNormal: "通常表示", nwShade: "背景色で区別", nwHide: "非表示（時間軸を圧縮）", showBreaks: "昼休みを表示", showBreaksDesc: "オフ：非稼働時間を非表示にしているときは昼休みも詰め、それ以外では色を付けません。",
+    hideOffDays: "圧縮時に休日を詰める", hideOffDaysDesc: "非稼働時間を非表示にしているとき、土日・祝日・会社休日（上の色分け設定に従う）も詰めて表示します。", minutes: "{n}分", badTime: "HH:MM 形式で入力してください（例 08:30）。",
     data: "保存された表示設定", views: "チャートごとの表示設定", viewsDesc: "{n} 件のチャートが表示単位・表示列・スクロール位置などを記憶しています。",
     clearViews: "すべて消去", resetAll: "すべての設定を初期化", resetAllDesc: "初期設定に戻します。チャートやノートは変更されません。", resetDone: "設定を初期化しました。", cleared: "保存された表示設定を消去しました。",
     conflict: "オリジナルの OpenGantt プラグインも有効になっています。どちらも ```gantt ブロックを描画するため、どちらかを無効にするか、```gantt-enhanced ブロックを使ってください。",
-    b_add: "タスク追加", b_undo: "元に戻す", b_redo: "やり直し", b_edit: "編集", b_today: "今日", b_fit: "全体表示", b_scale: "日・週・月・年", b_mode: "予定・実績",
+    b_add: "タスク追加", b_undo: "元に戻す", b_redo: "やり直し", b_edit: "編集", b_today: "今日", b_fit: "全体表示", b_scale: "時間・日・週・月・年", b_mode: "予定・実績",
     b_expand: "すべて展開・折りたたみ", b_table: "表", b_columns: "表示列", b_sort: "並べ替え", b_filter: "タスク検索", b_legend: "凡例", b_print: "印刷", b_export: "出力",
     b_theme: "テーマ", b_help: "ヘルプ", b_reset: "リセット", b_fullscreen: "全画面", b_settings: "設定",
   },
@@ -227,6 +248,30 @@ export class GanttSettingTab extends PluginSettingTab {
       let timer = 0;
       ta.onChange((v) => { clearTimeout(timer); timer = window.setTimeout(() => save({ companyHolidays: v }), 500); });
     });
+
+    // ---- hour scale ----
+    new Setting(el).setName(s("hours")).setDesc(s("hoursDesc")).setHeading();
+    const minutes = (key, choices) => new Setting(el).setName(s(key)).addDropdown((d) => {
+      for (const n of choices) d.addOption(String(n), s("minutes", { n }));
+      d.setValue(String(st[key])).onChange((v) => save({ [key]: Number(v) }));
+    });
+    minutes("timeStep", TIME_STEP_CHOICES);
+    minutes("timeSnap", SNAP_CHOICES);
+    const clock = (key) => new Setting(el).setName(s(key)).addText((tx) => {
+      tx.inputEl.type = "time";
+      tx.setValue(st[key]);
+      tx.inputEl.addEventListener("change", () => {
+        const v = tx.getValue().trim();
+        if (!/^\d{1,2}:\d{2}$/.test(v)) { new Notice(s("badTime")); tx.setValue(st[key]); return; }
+        save({ [key]: v.padStart(5, "0") });
+      });
+    });
+    for (const k of ["workStart", "workEnd", "breakStart", "breakEnd"]) clock(k);
+    new Setting(el).setName(s("nonWorking")).addDropdown((d) => d
+      .addOption("normal", s("nwNormal")).addOption("shade", s("nwShade")).addOption("hide", s("nwHide"))
+      .setValue(st.nonWorking).onChange((v) => save({ nonWorking: v })));
+    new Setting(el).setName(s("showBreaks")).setDesc(s("showBreaksDesc")).addToggle((tg) => tg.setValue(!!st.showBreaks).onChange((v) => save({ showBreaks: v })));
+    new Setting(el).setName(s("hideOffDays")).setDesc(s("hideOffDaysDesc")).addToggle((tg) => tg.setValue(!!st.hideOffDays).onChange((v) => save({ hideOffDays: v })));
 
     // ---- saved state ----
     new Setting(el).setName(s("data")).setHeading();

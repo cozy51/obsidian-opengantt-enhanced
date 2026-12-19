@@ -13,6 +13,7 @@
 import { h, clear } from "./dom.js";
 import { canonicalDoc, dumpYaml, emptyRow, ops, rowAt, walkRows } from "./serialize.js";
 import { parseDuration, readBlockOptions } from "./model.js";
+import { parseSpan } from "./datetime.js";
 import { buildColumns, humanize } from "./columns.js";
 import { parseSortSpec } from "./arrange.js";
 import { t as tr } from "./i18n.js";
@@ -20,7 +21,20 @@ import { t as tr } from "./i18n.js";
 const DEFAULTS = readBlockOptions({});
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const COLOR_OK = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
-const SCALES = () => ["day", "week", "month", "year"].map((k) => [k, tr(`tb.${k}`)]);
+const SCALES = () => ["hour", "day", "week", "month", "year"].map((k) => [k, tr(`tb.${k}`)]);
+const STEPS = () => [5, 10, 15, 30, 60].map((n) => [`${n}m`, tr("tm.min", { n })]);
+
+// Enhanced: a date input and a time input for one value ("2026-12-21" or "2026-12-21 08:30"). An empty time keeps the
+// value date-only, so a chart without times never gains them by being edited here.
+function dateTime(value, onChange, aria) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?/.exec(String(value ?? ""));
+  const date = h("input", { type: "date", value: m ? m[1] : "", "aria-label": aria });
+  const time = h("input", { type: "time", value: m?.[2] ? m[2].padStart(5, "0") : "", "aria-label": `${aria} ${tr("ve.time")}`, class: "epq-vis-time" });
+  const fire = () => onChange(date.value ? (time.value ? `${date.value} ${time.value}` : date.value) : "");
+  date.addEventListener("input", fire);
+  time.addEventListener("input", fire);
+  return [date, time];
+}
 const MODES = () => [["planned", tr("ve.planned")], ["actual", tr("ve.actual")], ["both", tr("ve.both")]];
 
 const field = (label, control, hint) => h("label", { class: "epq-vis-field" }, h("span", { class: "epq-vis-label", text: label }), control, hint ? h("span", { class: "epq-vis-hint", text: hint }) : null);
@@ -77,6 +91,24 @@ export function createVisualEditor({ parse, setText }) {
   const number = (value, onInput, attrs = {}) => h("input", { type: "number", value: value ?? "", oninput: (e) => onInput(e.target.value === "" ? "" : Number(e.target.value)), ...attrs });
   const check = (label, value, onChange) => h("label", { class: "epq-vis-check" }, h("input", { type: "checkbox", checked: !!value, onchange: (e) => onChange(e.target.checked) }), h("span", { text: label }));
 
+  // Enhanced: `workingHours:` is a small map; unknown keys in it are kept.
+  const workOpt = (k) => (canon.opts.workingHours && typeof canon.opts.workingHours === "object" ? canon.opts.workingHours[k] : undefined);
+  const breakOf = (i) => { const b = workOpt("breaks"); const x = Array.isArray(b) ? (Array.isArray(b[0]) ? b[i] : i === 0 ? b : null) : null; return Array.isArray(x) ? x : []; };
+  function setWork(patch) {
+    const cur = { ...(typeof canon.opts.workingHours === "object" && canon.opts.workingHours ? canon.opts.workingHours : {}) };
+    for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete cur[k]; else cur[k] = v; }
+    if (Object.keys(cur).length) canon.opts.workingHours = cur; else delete canon.opts.workingHours;
+    commit();
+  }
+  function clockPair(a, b, onChange) {
+    const x = h("input", { type: "time", value: a ?? "", class: "epq-vis-time" });
+    const y = h("input", { type: "time", value: b ?? "", class: "epq-vis-time" });
+    const fire = () => onChange(x.value, y.value);
+    x.addEventListener("change", fire);
+    y.addEventListener("change", fire);
+    return h("span", { class: "epq-vis-clocks" }, x, h("span", { text: "–" }), y);
+  }
+
   // ---- chart settings ------------------------------------------------------------------------------------------------
   function settingsSection() {
     const o = canon.opts;
@@ -99,6 +131,10 @@ export function createVisualEditor({ parse, setText }) {
       h("div", { class: "epq-vis-grid" },
         field(tr("ve.title"), text(o.title, (v) => setOpt("title", v.trim(), ""), { placeholder: tr("ve.titlePh") })),
         field(tr("ve.scale"), select(SCALES(), o.scale ?? DEFAULTS.scale, (v) => setOpt("scale", v, DEFAULTS.scale))),
+        field(tr("tm.step"), select([["", "–"], ...STEPS()], o.timeStep ?? "", (v) => setOpt("timeStep", v, ""))),
+        field(tr("tm.nonWorking"), select([["", "–"], ["normal", tr("tm.normal")], ["shade", tr("tm.shade")], ["hide", tr("tm.hide")]], workOpt("nonWorking") ?? (workOpt("hideNonWorkingHours") === true ? "hide" : ""), (v) => setWork({ nonWorking: v || undefined, hideNonWorkingHours: undefined }))),
+        field(tr("tm.work"), clockPair(workOpt("start"), workOpt("end"), (a, b) => setWork({ start: a || undefined, end: b || undefined }))),
+        field(tr("tm.break"), clockPair(breakOf(0)[0], breakOf(0)[1], (a, b) => setWork({ breaks: a && b ? [[a, b]] : undefined }))),
         field(tr("ve.show"), select(MODES(), o.mode ?? DEFAULTS.mode, (v) => setOpt("mode", v, DEFAULTS.mode))),
         field(tr("ve.height"), number(o.height ?? DEFAULTS.height, (v) => setOpt("height", v, DEFAULTS.height), { min: 200, step: 20 })),
         field(tr("ve.padding"), number(o.padding ?? DEFAULTS.padding, (v) => setOpt("padding", v, DEFAULTS.padding), { min: 0 })),
@@ -138,19 +174,19 @@ export function createVisualEditor({ parse, setText }) {
     const wrap = h("div", { class: "epq-vis-ranges" });
     ranges.forEach((r, i) => {
       const end = r[1] ?? "";
-      const mode = !end ? "none" : parseDuration(end) ? "dur" : "date";
+      const mode = !end ? "none" : parseDuration(end) || parseSpan(end) ? "dur" : "date";
       const open = isFact && i === ranges.length - 1;
       const noneLabel = isFact ? (open ? tr("ve.stillOpen") : tr("ve.singleDay")) : tr("ve.milestone");
       const valueInput = mode === "date"
-        ? h("input", { type: "date", value: end, "aria-label": tr("ve.endDate"), oninput: (e) => { r[1] = e.target.value; if (!r[1]) r.length = 1; commit(); } })
+        ? dateTime(end, (v) => { r[1] = v; if (!r[1]) r.length = 1; commit(); }, tr("ve.endDate"))
         : mode === "dur"
-          ? text(end, (v) => { r[1] = v.trim(); if (!r[1]) r.length = 1; commit(); }, { placeholder: "5d, 2w", size: 7, "aria-label": tr("ve.duration") })
+          ? text(end, (v) => { r[1] = v.trim(); if (!r[1]) r.length = 1; commit(); }, { placeholder: tr("ve.durPh"), size: 9, "aria-label": tr("ve.duration") })
           : h("span", { class: "epq-vis-dim", text: "" });
       wrap.append(h("div", { class: "epq-vis-range" },
-        h("input", { type: "date", value: r[0] ?? "", "aria-label": tr("ve.startDate"), oninput: (e) => { r[0] = e.target.value; commit(); } }),
+        ...dateTime(r[0], (v) => { r[0] = v; commit(); }, tr("ve.startDate")),
         select([["date", tr("ve.toDate")], ["dur", tr("ve.forLength")], ["none", noneLabel]], mode, (m) => {
           if (m === "none") r.length = 1;
-          else if (m === "date") r[1] = /^\d{4}-\d{2}-\d{2}$/.test(r[0]) ? r[0] : todayIso();
+          else if (m === "date") r[1] = /^\d{4}-\d{2}-\d{2}/.test(r[0]) ? r[0] : todayIso();
           else r[1] = "5d";
           commit({ structural: true });
         }),

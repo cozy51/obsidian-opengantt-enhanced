@@ -64,7 +64,7 @@ body.theme-dark{--background-primary:#1e1e1e;--background-secondary:#262626;--ba
 --interactive-normal:#2a2a2a;--interactive-hover:#303030;--text-error:#fb464c;--text-accent:#a68af9;--color-red:#fb464c;--color-green:#44cf6e;--color-orange:#e9973f;--color-blue:#027aff}</style></head>
 <body class="theme-dark"><div id="note"></div>
 <script>${yaml}</script>
-<script>window.__initialNote = ${JSON.stringify(NOTE)}; window.__data = ${JSON.stringify(opts.data ?? null)}; window.__enabled = ${JSON.stringify(opts.enabled ?? [])};
+<script>window.__initialNote = ${JSON.stringify(opts.note ?? NOTE)}; window.__data = ${JSON.stringify(opts.data ?? null)}; window.__enabled = ${JSON.stringify(opts.enabled ?? [])};
 window.__claimed = new Set(${JSON.stringify(opts.claimed ?? [])}); window.__momentLocale = ${JSON.stringify(opts.locale ?? "en")};
 ${opts.lang ? `localStorage.setItem("language", ${JSON.stringify(opts.lang)});` : ""}</script>
 <script type="module">${js.replace(/<\/script>/g, "<\\/script>")}</script></body></html>`;
@@ -323,7 +323,7 @@ await test("commands insert a sample / empty chart at the cursor and it renders"
     await p.app.vault.process(null, () => lines.join("\n"));
     return { names, afterSample, sampleCursor, text: lines.join("\n") };
   });
-  assert.deepEqual(r.names, ["ガントチャートのサンプルを挿入", "空のガントチャートを挿入", "サンプルのガントチャートで新規ノートを作成"]);
+  assert.deepEqual(r.names, ["ガントチャートのサンプルを挿入", "空のガントチャートを挿入", "1日の作業スケジュールを挿入", "3日間の作業スケジュールを挿入", "サンプルのガントチャートで新規ノートを作成"]);
   assert.ok(r.afterSample.includes("Some text before.\n\n```gantt\ntitle: プロジェクト計画（サンプル）"), r.afterSample);
   assert.ok(r.afterSample.includes("    label: リリース\n```\n\n\n```gantt\ntitle: Release"), "sample ends before the next block");
   assert.equal(r.afterSample.split("\n")[r.sampleCursor.line], "", "cursor after the block");
@@ -350,6 +350,236 @@ await test("new sample note; ```gantt-enhanced when the original OpenGantt is en
   assert.equal(r.made[0].path, "Gantt sample.md");
   assert.ok(r.made[0].data.startsWith("```gantt-enhanced\ntitle: Project plan (sample)\n"), r.made[0].data);
   assert.deepEqual(r.opened, ["Gantt sample.md"]);
+  await page.close();
+});
+
+// ---- Enhanced: the hour scale ---------------------------------------------------------------------------------------
+const HNOTE = [
+  "# Schedule",
+  "",
+  "```gantt",
+  "title: Test day",
+  "scale: hour",
+  "timeStep: 30m",
+  "workingHours:",
+  '  start: "08:00"',
+  '  end: "18:00"',
+  '  breaks: [["12:00", "13:00"]]',
+  "rows:",
+  "  # morning",
+  "  - label: Prep",
+  '    plan: ["2026-12-21 08:30", "2026-12-21 10:00"]  # keep me',
+  '    fact: ["2026-12-21 08:35", "2026-12-21 10:15"]',
+  "    owner: Sato",
+  "  - label: Check",
+  '    plan: ["2026-12-21 10:00", 2h]',
+  "  - label: Report",
+  '    plan: ["2026-12-21 16:00", "2026-12-21 17:00"]',
+  "  - label: Next day",
+  '    plan: ["2026-12-22 09:00", 90m]',
+  "  - label: All day",
+  "    plan: [2026-12-22, 2026-12-22]",
+  "```",
+  "",
+  "```gantt",
+  "rows:",
+  "  - label: Plain",
+  "    plan: [2026-12-01, 2026-12-05]",
+  "```",
+].join("\n");
+const hourBlock = (page) => page.locator(".epq-gantt-block").first();
+const hourAxis = (page) => page.evaluate(() => { const a = window.__plugin.blocks.values().next().value.lastDraw.axis; return { pph: a.pph, scale: a.scale }; });
+async function dragBy(page, bar, dx, where = "middle") {
+  const box = await bar.boundingBox();
+  assert.ok(box, "bar exists");
+  const x = where === "right" ? box.x + box.width - 2 : where === "left" ? box.x + 2 : box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + Math.sign(dx) * 6, y, { steps: 2 });
+  await page.mouse.move(x + dx, y, { steps: 6 });
+  const label = await page.locator(".epq-drag-label").innerText().catch(() => "");
+  await page.mouse.up();
+  return label;
+}
+
+await test("hour scale: two-tier header, time toolbar, date-only tasks and other charts untouched", async () => {
+  const page = await open({ lang: "ja", note: HNOTE });
+  const block = hourBlock(page);
+  const bar = await block.locator(".epq-gantt-toolbar").innerText();
+  for (const w of ["時間", "日", "週", "月", "年"]) assert.ok(bar.includes(w), bar);
+  assert.ok(await block.locator(".epq-seg-group button.is-active", { hasText: "時間" }).count());
+  assert.ok(await block.evaluate((e) => e.classList.contains("is-hour-scale")));
+  assert.ok(await block.locator(".epq-time-btn:not(.is-hidden)").count(), "clock button shown on the hour scale");
+  const head = await block.locator(".epq-head").innerText();
+  assert.match(head, /12\/21/);
+  assert.match(head, /12\/22/);
+  assert.match(head, /8:00/);
+  const ax = await hourAxis(page);
+  assert.equal(ax.scale, "hour");
+  assert.equal(ax.pph, 56); // 30-minute ticks, 28 px each
+  assert.ok(await block.locator("rect.epq-off-break, .epq-off-break").count(), "lunch shaded");
+  // the date-only task is drawn across its whole day
+  const all = await block.locator('rect.is-draggable[data-task="r.4"]').first().boundingBox();
+  assert.ok(Math.abs(all.width - 24 * 56) < 2, `all-day width ${all.width}`);
+  // the second chart stays on the day scale, and nothing was written
+  assert.ok(await page.locator(".epq-gantt-block").nth(1).locator(".epq-seg-group button.is-active", { hasText: "日" }).count());
+  assert.equal(await note(page), HNOTE);
+  // switching the plain chart to hours and back changes no text
+  await page.locator(".epq-gantt-block").nth(1).locator(".epq-seg-group button", { hasText: "時間" }).click();
+  await settle(page);
+  assert.ok(await page.locator(".epq-gantt-block").nth(1).locator('rect.is-draggable[data-task="r.0"]').count());
+  await page.locator(".epq-gantt-block").nth(1).locator(".epq-seg-group button", { hasText: "日" }).click();
+  await settle(page);
+  assert.equal(await note(page), HNOTE);
+  if (process.env.SHOT_HOUR) await page.screenshot({ path: process.env.SHOT_HOUR, fullPage: true });
+  await page.close();
+});
+
+await test("hour scale: drag moves a timed bar by the snap step, keeps the duration form; undo/redo", async () => {
+  const page = await open({ note: HNOTE });
+  const { pph } = await hourAxis(page);
+  const label = await dragBy(page, hourBlock(page).locator('rect.is-draggable[data-task="r.1"]').first(), pph * 0.5 + 3);
+  assert.match(label, /10:30/, `drag label: ${label}`);
+  assert.match(label, /12:30/);
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-21 10:30", 2h]'));
+  const text = await note(page);
+  assert.ok(text.includes('plan: ["2026-12-21 08:30", "2026-12-21 10:00"]  # keep me') && text.includes("  # morning") && text.includes("owner: Sato"));
+  assert.ok(text.includes("plan: [2026-12-22, 2026-12-22]"), "date-only task untouched");
+  await settle(page);
+  await hourBlock(page).focus();
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-21 10:00", 2h]'));
+  await settle(page);
+  await hourBlock(page).focus();
+  await page.keyboard.press("Control+Shift+z");
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-21 10:30", 2h]'));
+  await page.close();
+});
+
+await test("hour scale: resize the end; snaps to 15 minutes; actual bar drags separately", async () => {
+  const page = await open({ note: HNOTE });
+  const { pph } = await hourAxis(page);
+  await dragBy(page, hourBlock(page).locator('rect.is-draggable[data-task="r.2"]').first(), pph * 0.75 - 4, "right");
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-21 16:00", "2026-12-21 17:45"]'));
+  await settle(page);
+  const fact = hourBlock(page).locator('rect.is-draggable.epq-bar-actual[data-task="r.0"]').first();
+  assert.equal(await fact.count(), 1, "actual bar is draggable");
+  await dragBy(page, fact, pph * 0.25 + 2);
+  // the start snaps to the 15-minute grid; the length (1h40m) is kept
+  await page.waitForFunction(() => window.__note.includes('fact: ["2026-12-21 08:45", "2026-12-21 10:25"]'), null, { timeout: 3000 }).catch(async () => assert.fail(await note(page)));
+  assert.ok((await note(page)).includes('plan: ["2026-12-21 08:30", "2026-12-21 10:00"]  # keep me'), "plan untouched");
+  await page.close();
+});
+
+await test("hour scale, night and lunch hidden: drag across the day boundary maps to working time", async () => {
+  const page = await open({ note: HNOTE, data: { nonWorking: "hide", showBreaks: false } });
+  const { pph } = await hourAxis(page);
+  const width = await page.evaluate(() => window.__plugin.blocks.values().next().value.lastDraw.axis.width);
+  assert.equal(width, 2 * 9 * pph, "two days of 8:00-18:00 less lunch");
+  assert.ok(await hourBlock(page).locator(".epq-seam").count(), "seams drawn where time is hidden");
+  // Report 16:00-17:00 moved by two working hours: 18:00 is followed by 8:00 the next morning
+  await dragBy(page, hourBlock(page).locator('rect.is-draggable[data-task="r.2"]').first(), pph * 2 + 3);
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-22 08:00", "2026-12-22 09:00"]'), null, { timeout: 3000 }).catch(async () => {
+    assert.fail(`unexpected text:\n${await note(page)}`);
+  });
+  await page.close();
+});
+
+await test("hour scale: quick edit with dates and times; duration follows the end", async () => {
+  const page = await open({ lang: "ja", note: HNOTE });
+  await hourBlock(page).locator('rect.is-draggable[data-task="r.3"]').first().dblclick();
+  await page.waitForSelector(".epq-gantt-popover.is-quick.is-timed");
+  const times = page.locator(".is-quick input[type=time]");
+  assert.equal(await times.nth(0).inputValue(), "09:00");
+  assert.equal(await times.nth(1).inputValue(), "10:30");
+  const dur = page.locator(".is-quick .epq-qe-dur, .is-quick input[type=text][placeholder='2h, 90m']").first();
+  assert.equal(await dur.inputValue(), "90m");
+  await times.nth(0).fill("09:30");
+  await dur.fill("2h");
+  assert.equal(await times.nth(1).inputValue(), "11:30");
+  assert.match(await page.locator(".is-quick .epq-qe-durinfo").first().innerText(), /2時間/);
+  await page.locator(".is-quick button.mod-cta").click();
+  await page.waitForFunction(() => window.__note.includes('plan: ["2026-12-22 09:30", 2h]'));
+  // a date-only task opens with empty times and saves as dates
+  await settle(page);
+  await hourBlock(page).locator('rect.is-draggable[data-task="r.4"]').first().dblclick();
+  await page.waitForSelector(".epq-gantt-popover.is-quick");
+  assert.equal(await page.locator(".is-quick input[type=time]").nth(0).inputValue(), "");
+  await page.locator(".is-quick input[type=number]").fill("30");
+  await page.locator(".is-quick button.mod-cta").click();
+  await page.waitForFunction(() => window.__note.includes("progress: 30"));
+  assert.ok((await note(page)).includes("plan: [2026-12-22, 2026-12-22]"), "still date-only");
+  await page.close();
+});
+
+await test("hour scale: per-chart time settings are remembered and never touch the note", async () => {
+  const page = await open({ lang: "ja", note: HNOTE });
+  await hourBlock(page).locator(".epq-time-btn").click();
+  await page.waitForSelector(".epq-gantt-popover.is-time");
+  const sel = page.locator(".is-time select");
+  await sel.nth(0).selectOption("15");
+  await settle(page);
+  assert.equal((await hourAxis(page)).pph, 112);
+  await page.locator(".is-time select").nth(2).selectOption("hide").catch(async () => {
+    await hourBlock(page).locator(".epq-time-btn").click();
+    await page.locator(".is-time select").nth(2).selectOption("hide");
+  });
+  await page.waitForTimeout(1700);
+  const data = await page.evaluate(() => window.__data);
+  const saved = Object.values(data.views).find((v) => v.time);
+  assert.equal(saved.time.step, 15);
+  assert.equal(saved.time.nonWorking, "hide");
+  assert.equal(await note(page), HNOTE);
+  await page.evaluate(() => window.__draw());
+  await settle(page);
+  assert.equal((await hourAxis(page)).pph, 112, "restored after re-render");
+  assert.ok(await hourBlock(page).locator(".epq-seam").count());
+  await page.close();
+});
+
+await test("hour scale: add task, full screen, fit all, export and print", async () => {
+  const page = await open({ lang: "ja", note: HNOTE, data: { toolbarMode: "standard" } });
+  const res = await page.evaluate(() => {
+    const b = window.__plugin.blocks.values().next().value;
+    const svg = b.buildSvg ? b.buildSvg() : null;
+    return { model: b.exportModel("print").axis.scale, svg: typeof svg === "string" ? svg.slice(0, 5) : svg?.svg?.slice(0, 5) ?? null };
+  });
+  assert.equal(res.model, "hour");
+  // fit all keeps the hour scale and squeezes the hours into the visible width
+  await page.evaluate(() => { const b = window.__plugin.blocks.values().next().value; b.fitAll(); b.goToday(); });
+  await settle(page);
+  const fit = await hourAxis(page);
+  assert.equal(fit.scale, "hour");
+  assert.ok(fit.pph < 56, `fitted ${fit.pph}`);
+  await hourBlock(page).locator(".epq-gantt-toolbar button", { hasText: "タスク追加" }).click();
+  await page.waitForFunction(() => /- label: [^\n]+\n\s+plan: \["\d{4}-\d{2}-\d{2} \d{2}:\d{2}", 1h\]/.test(window.__note));
+  await settle(page);
+  await hourBlock(page).locator('.epq-gantt-toolbar [aria-label="全画面"], .epq-gantt-toolbar [aria-label="Full screen"]').first().click();
+  assert.ok(await page.locator("body > .epq-gantt-block.is-expanded.is-hour-scale").count());
+  await page.keyboard.press("Escape");
+  await page.close();
+});
+
+await test("commands insert the 1-day and 3-day schedules, which render on the hour scale", async () => {
+  const page = await open({ lang: "ja" });
+  await page.evaluate(async () => {
+    const p = window.__plugin;
+    let lines = window.__note.split("\n");
+    let cursor = { line: lines.length - 1, ch: lines.at(-1).length };
+    const editor = {
+      getCursor: () => cursor, getLine: (n) => lines[n], setCursor: (c) => { cursor = c; },
+      replaceRange(text, at) { const l = lines[at.line]; lines.splice(at.line, 1, ...(l.slice(0, at.ch) + text + l.slice(at.ch)).split("\n")); },
+    };
+    p.commands["insert-day-schedule"].editorCallback(editor);
+    cursor = { line: lines.length - 1, ch: lines.at(-1).length };
+    p.commands["insert-days-schedule"].editorCallback(editor);
+    await p.app.vault.process(null, () => lines.join("\n"));
+  });
+  await page.waitForFunction(() => document.querySelectorAll(".epq-gantt-block.is-hour-scale").length === 2);
+  const text = await note(page);
+  assert.ok(text.includes("scale: hour") && text.includes("hideNonWorkingHours: true"));
+  assert.ok(await page.locator(".epq-gantt-block").nth(3).locator(".epq-seam").count());
   await page.close();
 });
 
