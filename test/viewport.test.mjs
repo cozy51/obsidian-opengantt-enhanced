@@ -1,6 +1,6 @@
 // Enhanced: chart height, panes and scrolling (src/viewport.js).
 import assert from "node:assert/strict";
-import { paneWidths, heightPlan, readMaxHeight, thumbGeometry, posFromThumb, wheelDelta, isSideways, clampScroll, HBAR_H, MIN_THUMB } from "../src/viewport.js";
+import { paneWidths, heightPlan, readMaxHeight, thumbGeometry, posFromThumb, wheelDelta, isSideways, plainWheelSideways, clampScroll, HBAR_H, MIN_THUMB } from "../src/viewport.js";
 import { readBlockOptions } from "../src/model.js";
 
 // ---- panes ----------------------------------------------------------------------------------------------------------
@@ -85,4 +85,19 @@ assert.deepEqual(wheelDelta({ deltaX: 3, deltaY: 0, deltaMode: 1 }), { dx: 48, d
 assert.ok(isSideways(wheelDelta({ deltaX: 30, deltaY: 10 }))); // touchpad swipe
 assert.ok(!isSideways(wheelDelta({ deltaX: 5, deltaY: 40 }))); // mostly vertical: left to the note
 assert.deepEqual(wheelDelta({ deltaX: 40, deltaY: 0, shiftKey: true }), { dx: 40, dy: 0 }); // macOS sends Shift+wheel as deltaX
+// a plain wheel goes sideways when the rows have nothing to scroll, until an end is reached
+{
+  const down = { dx: 0, dy: 100 };
+  const up = { dx: 0, dy: -100 };
+  const ev = {};
+  assert.deepEqual(plainWheelSideways(down, ev, { canY: false, x: 0, max: 500 }), { dx: 100, dy: 0 });
+  assert.deepEqual(plainWheelSideways(up, ev, { canY: false, x: 200, max: 500 }), { dx: -100, dy: 0 });
+  assert.equal(plainWheelSideways(down, ev, { canY: true, x: 0, max: 500 }), null); // rows scroll: up and down as usual
+  assert.equal(plainWheelSideways(down, ev, { canY: false, x: 0, max: 0 }), null); // nothing to scroll sideways
+  assert.equal(plainWheelSideways(down, ev, { canY: false, x: 500, max: 500 }), null); // right end: the note scrolls on
+  assert.equal(plainWheelSideways(up, ev, { canY: false, x: 0, max: 500 }), null); // left end
+  assert.equal(plainWheelSideways(down, ev, { canY: false, x: 0, max: 500, enabled: false }), null); // setting off
+  for (const k of ["shiftKey", "ctrlKey", "metaKey", "altKey"]) assert.equal(plainWheelSideways(down, { [k]: true }, { canY: false, x: 0, max: 500 }), null, k);
+  assert.equal(plainWheelSideways({ dx: 30, dy: 10 }, ev, { canY: false, x: 0, max: 500 }), null); // already sideways
+}
 console.log("viewport ok");

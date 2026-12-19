@@ -721,8 +721,10 @@ await test("100 tasks: stops at the maximum height (600 px) and scrolls inside, 
   assert.ok(g.vScroll);
   assert.ok(g.hbarShown && g.hbar.bottom <= g.host.bottom + 1, "scrollbar at the bottom of the visible area");
   await page.mouse.move(g.scroller.x + 300, g.scroller.y + 200);
+  const left0 = g.left;
   await page.mouse.wheel(0, 400);
   await page.waitForFunction(() => document.querySelector(".epq-chart").scrollTop > 0);
+  assert.equal((await geom(page)).left, left0, "rows that scroll keep the wheel up and down (not sideways)");
   const head = await page.locator(".epq-head").boundingBox();
   g = await geom(page);
   assert.ok(Math.abs(head.y - g.scroller.y) <= 1, "header stuck to the top");
@@ -820,10 +822,29 @@ await test("Shift+wheel, touchpad swipe and dragging the empty timeline scroll s
   await page.waitForFunction((l1) => document.querySelector(".epq-chart").scrollLeft !== l1, l1);
   const l2 = (await geom(page)).left;
   assert.ok(Math.abs(l2 - (l1 - 150)) < 2, `swipe ${l1} -> ${l2}`);
-  // a plain wheel on a chart that fits its rows scrolls nothing inside it
+  // a plain wheel on a chart that fits its rows moves it sideways (no Shift needed)...
   await page.mouse.wheel(0, 200);
+  await page.waitForFunction((l2) => document.querySelector(".epq-chart").scrollLeft !== l2, l2);
+  const lw = (await geom(page)).left;
+  assert.ok(Math.abs(lw - (l2 + 200)) < 2, `plain wheel ${l2} -> ${lw}`);
+  await page.mouse.wheel(0, -200);
+  await page.waitForFunction((lw) => document.querySelector(".epq-chart").scrollLeft !== lw, lw);
+  assert.ok(Math.abs((await geom(page)).left - l2) < 2, "plain wheel back");
+  // ...and at an end it is left to the note (not swallowed by the chart)
+  const passes = (dy) => page.evaluate(({ x, y, dy }) => {
+    const ev = new WheelEvent("wheel", { deltaY: dy, bubbles: true, cancelable: true });
+    document.elementFromPoint(x, y).dispatchEvent(ev);
+    return !ev.defaultPrevented;
+  }, { ...at, dy });
+  await page.evaluate(() => { const s = document.querySelector(".epq-chart"); s.scrollLeft = s.scrollWidth; });
   await settle(page);
-  assert.equal((await geom(page)).left, l2);
+  assert.equal(await passes(120), true, "right end: the note scrolls");
+  assert.equal(await passes(-120), false, "going back left is the chart's");
+  await page.evaluate(() => { document.querySelector(".epq-chart").scrollLeft = 0; });
+  await settle(page);
+  assert.equal(await passes(-120), true, "left end: the note scrolls");
+  await page.evaluate((l) => { document.querySelector(".epq-chart").scrollLeft = l; }, l2);
+  await settle(page);
   // drag the empty area above the last task's bar (row 0 at the far right is empty)
   const empty = { x: g.scroller.x + g.scroller.width - 30, y: g.last.y - 3 * 40 + 20 };
   assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("[data-task]:not(.epq-rowhit)"), empty), false, "starts on empty timeline");
@@ -1001,7 +1022,7 @@ await test("two charts in one note keep separate heights and scroll positions", 
 });
 
 await test("settings: Shift+wheel, panning, pinned names and saved scroll can be turned off", async () => {
-  const page = await open({ note: PAN_NOTE, data: { shiftWheel: false, dragPan: false, pinNames: false, keepScroll: false } });
+  const page = await open({ note: PAN_NOTE, data: { shiftWheel: false, wheelSideways: false, dragPan: false, pinNames: false, keepScroll: false } });
   await settle(page);
   let g = await geom(page);
   assert.ok(await page.locator(".epq-chart:not(.is-pinned):not(.is-pannable)").count());
@@ -1011,6 +1032,9 @@ await test("settings: Shift+wheel, panning, pinned names and saved scroll can be
   await page.keyboard.up("Shift");
   await settle(page);
   assert.equal((await geom(page)).left, g.left, "no Shift+wheel");
+  await page.mouse.wheel(0, 300);
+  await settle(page);
+  assert.equal((await geom(page)).left, g.left, "a plain wheel stays up and down when turned off");
   const empty = { x: g.scroller.x + g.scroller.width - 30, y: g.last.y - 3 * 40 + 20 };
   await page.mouse.move(empty.x, empty.y);
   await page.mouse.down();

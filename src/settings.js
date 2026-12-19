@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS = {
   maxHeight: 600, // px, 0 = no limit
   alwaysHBar: true,
   shiftWheel: true,
+  wheelSideways: true,
   dragPan: true,
   keepScroll: true,
   pinNames: true,
@@ -92,7 +93,7 @@ const L = {
     hmAuto: "Automatic", hmFixed: "Fixed",
     maxHeight: "Maximum height (px)", maxHeightDesc: "Automatic height stops here and the rows scroll inside the chart. 0 = no limit.",
     alwaysHBar: "Always show the horizontal scrollbar", alwaysHBarDesc: "When the timeline is wider than the chart. Off: shown while the pointer is over the chart.",
-    shiftWheel: "Shift + wheel scrolls sideways", dragPan: "Drag the empty timeline to scroll sideways",
+    shiftWheel: "Shift + wheel scrolls sideways", wheelSideways: "Wheel scrolls sideways when there is nothing to scroll up and down", wheelSidewaysDesc: "Over a chart whose rows all fit, the wheel moves the timeline (or the information columns) without Shift; at either end the note scrolls on.", dragPan: "Drag the empty timeline to scroll sideways",
     keepScroll: "Remember scroll positions", keepScrollDesc: "Each chart reopens where you left it.",
     pinNames: "Keep the task name column in place", pinNamesDesc: "The names (and the information columns) stay on the left while the timeline scrolls.",
     design: "Design", theme: "Design preset", themeDesc: "Obsidian standard follows your Obsidian theme (light, dark, Minimal...).",
@@ -128,7 +129,7 @@ const L = {
     hmAuto: "自動調整", hmFixed: "固定",
     maxHeight: "最大高さ（px）", maxHeightDesc: "自動調整はこの高さまで。超えるとチャート内で縦スクロールします。0 で制限なし。",
     alwaysHBar: "横スクロールバーを常に表示", alwaysHBarDesc: "時間軸がチャートの幅より長いとき。オフにするとチャートにポインターを乗せたときだけ表示します。",
-    shiftWheel: "Shift＋ホイールで横移動", dragPan: "空白部分のドラッグで横移動",
+    shiftWheel: "Shift＋ホイールで横移動", wheelSideways: "縦スクロールがないときはホイールで横移動", wheelSidewaysDesc: "行がすべて収まっているチャートでは、Shift を押さなくてもホイールで時間軸（またはタスク情報の列）を横に動かします。端まで行くとノートのスクロールに戻ります。", dragPan: "空白部分のドラッグで横移動",
     keepScroll: "スクロール位置を保存", keepScrollDesc: "チャートごとに前回のスクロール位置で開きます。",
     pinNames: "タスク名列を固定", pinNamesDesc: "横スクロールしてもタスク名（とタスク情報の列）を左に表示し続けます。",
     design: "デザイン", theme: "デザインプリセット", themeDesc: "「Obsidian標準」はObsidianのテーマ（ライト・ダーク・Minimalなど）に追従します。",
@@ -233,7 +234,7 @@ export class GanttSettingTab extends PluginSettingTab {
         save({ maxHeight: v });
       });
     }).addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip(s("reset")).onClick(() => save({ maxHeight: DEFAULT_SETTINGS.maxHeight }, { redisplay: true })));
-    for (const key of ["alwaysHBar", "shiftWheel", "dragPan", "keepScroll", "pinNames"]) {
+    for (const key of ["alwaysHBar", "shiftWheel", "wheelSideways", "dragPan", "keepScroll", "pinNames"]) {
       const set = new Setting(el).setName(s(key));
       if (L.en[`${key}Desc`]) set.setDesc(s(`${key}Desc`));
       set.addToggle((tg) => tg.setValue(st[key] !== false).onChange((v) => save({ [key]: v })));

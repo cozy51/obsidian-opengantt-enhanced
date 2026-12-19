@@ -4,7 +4,7 @@ import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
 import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
 import { MINUTE, durationText, segStop } from "./datetime.js";
-import { paneWidths, thumbGeometry, posFromThumb, wheelDelta, isSideways, clampScroll } from "./viewport.js";
+import { paneWidths, thumbGeometry, posFromThumb, wheelDelta, isSideways, plainWheelSideways, clampScroll } from "./viewport.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export const ROW_H = 40;
@@ -793,11 +793,20 @@ export function drawChart(host, ctx) {
   };
 
   // Wheel: a sideways wheel (touchpad swipe, Shift+wheel) moves the timeline, or the information pane when the
-  // pointer is over it. A plain wheel is left to the browser: it scrolls the rows, then the note.
+  // pointer is over it. A plain wheel scrolls the rows, then the note; but when the rows have nothing to scroll, it
+  // moves the timeline (or the information pane) sideways until an end is reached (ctx.wheelSideways).
   scroller.addEventListener("wheel", (e) => {
-    const d = wheelDelta(e, { shiftWheel: ctx.shiftWheel !== false });
-    if (!isSideways(d)) return;
-    if (info && e.target.closest?.(".epq-dhw, .epq-dcw")) {
+    let d = wheelDelta(e, { shiftWheel: ctx.shiftWheel !== false });
+    const overInfo = !!(info && e.target.closest?.(".epq-dhw, .epq-dcw"));
+    if (!isSideways(d)) {
+      const canY = scroller.scrollHeight - scroller.clientHeight > 1;
+      const side = overInfo
+        ? plainWheelSideways(d, e, { canY, x: infoX, max: infoMax, enabled: ctx.wheelSideways !== false })
+        : plainWheelSideways(d, e, { canY, x: scroller.scrollLeft, max: scroller.scrollWidth - scroller.clientWidth, enabled: ctx.wheelSideways !== false });
+      if (!side) return;
+      d = side;
+    }
+    if (overInfo) {
       e.preventDefault();
       setInfo(infoX + d.dx);
       return;
