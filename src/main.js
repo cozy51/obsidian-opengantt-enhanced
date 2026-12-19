@@ -602,6 +602,7 @@ class GanttBlock extends MarkdownRenderChild {
         infoX: this.scrollPos?.info ?? 0,
         pan: st.dragPan !== false,
         shiftWheel: st.shiftWheel !== false,
+        wheelSideways: st.wheelSideways !== false,
         alwaysHBar: st.alwaysHBar !== false,
         onInfoResize: (w, final) => this.setInfoWidth(w, final),
         onWidthChange: () => { clearTimeout(this.widthTimer); this.widthTimer = window.setTimeout(() => this.draw(), 120); },

@@ -88,4 +88,13 @@ export function wheelDelta(e, { shiftWheel = true } = {}) {
 // Should this wheel move the chart sideways (and not the note)? Only when it is mostly sideways.
 export const isSideways = ({ dx, dy }) => dx !== 0 && Math.abs(dx) >= Math.abs(dy);
 
+// A plain (up/down) wheel over a chart that has nothing to scroll up and down moves it sideways instead, so Shift is
+// not needed. At either end it is left to the note again, so the wheel never gets stuck on a chart.
+//   d: wheelDelta(...), e: the event (Shift/Ctrl), canY: the rows can scroll up/down, x/max: the sideways position.
+export function plainWheelSideways(d, e, { canY, x, max, enabled = true }) {
+  if (!enabled || canY || max <= 0 || d.dx !== 0 || d.dy === 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return null;
+  if ((d.dy < 0 && x <= 0) || (d.dy > 0 && x >= max)) return null; // at the end: the note scrolls on
+  return { dx: d.dy, dy: 0 };
+}
+
 export const clampScroll = (v, max) => clamp(Math.round(v) || 0, 0, Math.max(0, max));
