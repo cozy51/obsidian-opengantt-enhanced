@@ -1,4 +1,5 @@
 import { parseSortSpec } from "./arrange.js";
+import { parseDateTime, resolveRange, segStop, nowWall, parseSpan, parseClock, DAY as DAY_MS } from "./datetime.js";
 // Turns parsed YAML (Gantt Tracker schema) into ts-gantt task models.
 
 export function toDate(v) {
@@ -38,15 +39,22 @@ export function parseDuration(v) {
 
 // Raw plan/fact value -> sorted [{ start, end }] (no open flag yet). Bad dates are skipped, an end
 // before its start is swapped, a missing end means a single day, and a duration works out the end.
-function readSegments(v) {
+function readSegments(v, { today = null, now = null, openLast = false } = {}) {
   const raw = isRangeList(v) ? v : v == null ? [] : [v];
   const out = [];
-  for (const r of raw) {
+  raw.forEach((r, i) => {
     const items = Array.isArray(r) ? [...r] : [r];
+    const open = openLast && i === raw.length - 1;
+    // Enhanced: a range with a time of day ("2026-12-21 08:30", "2h", "90m") is timed and ends at an exact instant.
+    const timed = items.some((x) => parseDateTime(x)?.timed) || (items.length > 1 && parseSpan(typeof items[1] === "string" ? items[1] : "")?.days === null);
+    if (timed && parseDateTime(items[0])) {
+      const x = resolveRange(items, { open, today, now });
+      if (x?.timed) { out.push({ start: x.start, end: x.end, single: x.single, timed: true }); return; }
+    }
     let start = toDate(items[0]);
     if (!start) {
       const d = toDates(r); // an unusable first item: fall back to the first date found
-      if (!d) continue;
+      if (!d) return;
       start = d[0];
       items.splice(0, items.length, ...d);
     }
@@ -57,21 +65,22 @@ function readSegments(v) {
     }
     if (end && end < start) [start, end] = [end, start];
     out.push({ start, end, single: !end });
-  }
+  });
   return out.sort((a, b) => a.start - b.start || (a.end ?? a.start) - (b.end ?? b.start));
 }
 
-// Planned ranges: a lone date is a one-day milestone.
+// Planned ranges: a lone date is a one-day milestone (a lone date and time, a milestone at that moment).
 function planSegments(v) {
-  return readSegments(v).map(({ start, end }) => ({ start, end: end ?? start }));
+  return readSegments(v).map(({ start, end, timed }) => (timed ? { start, end, timed } : { start, end: end ?? start }));
 }
 
-// Actual ranges: a lone date in the LAST range is an open task running to `today`; a lone date in an
-// earlier range is a one-day stretch.
-function factSegments(v, today) {
-  const segs = readSegments(v);
+// Actual ranges: a lone date in the LAST range is an open task running to `today` (to `now` when it has a time); a
+// lone date in an earlier range is a one-day stretch.
+function factSegments(v, today, now = null) {
+  const segs = readSegments(v, { today, now, openLast: true });
   return segs.map((s, i) => {
     const open = s.single && i === segs.length - 1;
+    if (s.timed) return { start: s.start, end: s.end, open, timed: true };
     return { start: s.start, end: open ? today : s.end ?? s.start, open };
   });
 }
@@ -87,10 +96,17 @@ export function factSegsOf(t) {
 }
 
 // Planned working time elapsed, as a 0-99 percentage. Several ranges count only their own days.
-function plannedElapsed(segs, today) {
+// A timed range counts against `now`; a date-only one against `today`, as it always has.
+function plannedElapsed(segs, today, now = today) {
   let total = 0;
   let done = 0;
   for (const s of segs) {
+    if (s.timed) {
+      const len = +s.end - +s.start;
+      total += len;
+      done += Math.max(0, Math.min(len, +now - +s.start));
+      continue;
+    }
     const len = s.end - s.start;
     total += len;
     done += Math.max(0, Math.min(len, Math.min(today, s.end) - s.start));
@@ -142,30 +158,47 @@ function readProgress(v) {
 }
 
 // Sets everything derived from a task's ranges: whole-task dates, open flag and progress.
-function finish(t, today) {
-  const maxEnd = (segs) => (segs.length ? new Date(Math.max(...segs.map((s) => +s.end))) : null);
+// Enhanced: planStop / factStop are the exclusive end instants (see datetime.js); planEndTimed / factEndTimed say
+// whether the range that ends last has a time of day; `timed` whether any range does.
+function lastEnding(segs) {
+  let best = null;
+  for (const s of segs) if (!best || segStop(s) > segStop(best)) best = s;
+  return best;
+}
+function finish(t, today, now = today) {
   const { planSegs, factSegs } = t;
+  const pl = lastEnding(planSegs);
+  const fl = lastEnding(factSegs);
   t.datePlannedStart = planSegs[0]?.start ?? null;
-  t.datePlannedEnd = maxEnd(planSegs);
+  t.datePlannedEnd = pl ? pl.end : null;
   t.dateActualStart = factSegs[0]?.start ?? null;
-  t.dateActualEnd = maxEnd(factSegs);
+  t.dateActualEnd = fl ? fl.end : null;
+  t.planStop = pl ? segStop(pl) : null;
+  t.factStop = fl ? segStop(fl) : null;
+  t.planEndTimed = !!pl?.timed;
+  t.factEndTimed = !!fl?.timed;
+  t.timed = planSegs.some((s) => s.timed) || factSegs.some((s) => s.timed);
   t.factOpen = factSegs.length > 0 && factSegs[factSegs.length - 1].open;
   let progress = 0;
   if (t.dateActualStart && !t.factOpen) progress = 100;
-  else if (t.dateActualStart && planSegs.length) progress = plannedElapsed(planSegs, today);
+  else if (t.dateActualStart && planSegs.length) progress = plannedElapsed(planSegs, today, now);
   t.progress = t.progressSet ?? progress;
 }
 
 // A parent row with no dates of its own takes them from its subtasks: planned from the earliest planned
 // start to the latest planned end; actual from the earliest start, still open until every subtask that
 // has a plan is finished. Parents that set their own `plan` / `fact` keep them.
-function rollUp(parent, kids, today) {
+// A parent of timed subtasks gets a timed range, from the first start to the last end instant.
+function rollUp(parent, kids, today, now = today) {
   const least = (xs) => new Date(Math.min(...xs.map(Number)));
   const most = (xs) => new Date(Math.max(...xs.map(Number)));
+  const span = (start, last, timed) => (timed ? { start, end: new Date(last.stop), timed: true } : { start, end: last.end });
   if (!parent.planSegs.length) {
     const planned = kids.filter((k) => k.datePlannedStart);
     if (planned.length) {
-      parent.planSegs = [{ start: least(planned.map((k) => k.datePlannedStart)), end: most(planned.map((k) => k.datePlannedEnd)) }];
+      const timed = planned.some((k) => k.timed);
+      const last = planned.reduce((a, k) => (k.planStop > a.stop ? { stop: k.planStop, end: k.datePlannedEnd } : a), { stop: -Infinity, end: null });
+      parent.planSegs = [span(least(planned.map((k) => k.datePlannedStart)), last, timed)];
       parent.planDerived = true;
     }
   }
@@ -173,11 +206,17 @@ function rollUp(parent, kids, today) {
     const started = kids.filter((k) => k.dateActualStart);
     if (started.length) {
       const open = kids.some((k) => k.factOpen || (!k.dateActualStart && k.datePlannedStart));
-      parent.factSegs = [{ start: least(started.map((k) => k.dateActualStart)), end: open ? today : most(started.map((k) => k.dateActualEnd)), open }];
+      const timed = started.some((k) => k.timed);
+      const start = least(started.map((k) => k.dateActualStart));
+      if (open) parent.factSegs = [timed ? { start, end: now, open, timed: true } : { start, end: today, open }];
+      else {
+        const last = started.reduce((a, k) => (k.factStop > a.stop ? { stop: k.factStop, end: k.dateActualEnd } : a), { stop: -Infinity, end: null });
+        parent.factSegs = [{ ...span(start, last, timed), open }];
+      }
       parent.factDerived = true;
     }
   }
-  finish(parent, today);
+  finish(parent, today, now);
 }
 
 // Row keys the chart already uses. Any other scalar key becomes a custom table column.
@@ -210,7 +249,9 @@ export function todayUtc(now = new Date()) {
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 }
 
-export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], depth = 0) {
+// `now` (wall clock, see datetime.js) is what open timed ranges run to; it defaults to the start of `today`.
+export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], depth = 0, now = null) {
+  if (now == null) now = +today === +todayUtc() ? nowWall() : today;
   rows.forEach((row, i) => {
     if (!row || typeof row !== "object") return;
     const id = `${parentId ?? "r"}.${i}`;
@@ -223,7 +264,7 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
       // Every range, sorted. planSegs: [{ start, end }]; factSegs: [{ start, end, open }], where an open
       // range is a lone start date that runs to today (drawn as the progress bar).
       planSegs: planSegments(row.plan),
-      factSegs: factSegments(row.fact, today),
+      factSegs: factSegments(row.fact, today, now),
       progressSet: readProgress(row.progress),
       color: readColor(row.color),
       tags: readTags(row),
@@ -234,15 +275,15 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
       order: out.length, // position in the YAML; ts-gantt must keep this order
       hasChildren: Array.isArray(row.children) && row.children.some((c) => c && typeof c === "object"),
     };
-    finish(task, today); // whole-task dates (earliest start to latest end), open flag, progress
+    finish(task, today, now); // whole-task dates (earliest start to latest end), open flag, progress
     out.push(task);
-    if (Array.isArray(row.children)) buildTasks(row.children, today, id, out, depth + 1);
-    if (task.hasChildren) rollUp(task, out.filter((c) => c.parentId === id), today);
+    if (Array.isArray(row.children)) buildTasks(row.children, today, id, out, depth + 1, now);
+    if (task.hasChildren) rollUp(task, out.filter((c) => c.parentId === id), today, now);
   });
   return out;
 }
 
-const SCALES = ["day", "week", "month", "year"];
+const SCALES = ["hour", "day", "week", "month", "year"];
 const MODES = { plan: "planned", planned: "planned", actual: "actual", fact: "actual", both: "both" };
 
 // `columns: [progress, owner]`, `columns: progress, owner`, or `columns: none`. null = not given.
@@ -273,15 +314,71 @@ export function readMarkers(v) {
   for (const m of v) {
     let date = null;
     let label = "";
-    if (Array.isArray(m)) [date, label] = [toDate(m[0]), m[1] ?? ""];
-    else if (m && typeof m === "object" && !(m instanceof Date)) [date, label] = [toDate(m.date ?? m.on), m.label ?? m.name ?? m.title ?? ""];
+    let timed = false;
+    // Enhanced: a marker may carry a time of day ("2026-12-23 15:00"); it is then drawn at that moment.
+    const when = (v) => { const x = parseDateTime(v); if (x?.timed) { timed = true; return x.date; } return toDate(v); };
+    if (Array.isArray(m)) [date, label] = [when(m[0]), m[1] ?? ""];
+    else if (m && typeof m === "object" && !(m instanceof Date)) [date, label] = [when(m.date ?? m.on), m.label ?? m.name ?? m.title ?? ""];
     else if (typeof m === "string") {
-      const hit = m.trim().match(/^(\d{4}-\d{2}-\d{2})\s*[-\u2013:]?\s*(.*)$/);
-      if (hit) [date, label] = [toDate(hit[1]), hit[2]];
-    } else date = toDate(m);
-    if (date) out.push({ date, label: String(label ?? "").trim() });
+      const hit = m.trim().match(/^(\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?=\s|$))?)\s*[-\u2013:]?\s*(.*)$/);
+      if (hit) [date, label] = [when(hit[1]), hit[2]];
+    } else date = when(m);
+    if (date) out.push(timed ? { date, label: String(label ?? "").trim(), timed } : { date, label: String(label ?? "").trim() });
   }
   return out.sort((a, b) => a.date - b.date);
+}
+
+// ---- Enhanced: time-of-day options (`scale: hour`) -------------------------------------------------------------------
+export const TIME_STEPS = [5, 10, 15, 30, 60];
+export const NON_WORKING = ["normal", "shade", "hide"];
+
+// "30m", "1h", 30 -> minutes, else null.
+export function readMinutes(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.round(v);
+  const sp = parseSpan(typeof v === "string" ? v : "");
+  return sp && sp.days == null ? Math.round(sp.ms / 60000) : sp?.days ? sp.days * 1440 : null;
+}
+
+// ["12:00", "13:00"] or "12:00-13:00" -> [720, 780], else null.
+function readBreak(b) {
+  const pair = Array.isArray(b) ? b : typeof b === "string" ? b.split(/\s*(?:-|–|~|〜|\.\.)\s*/) : b && typeof b === "object" ? [b.start ?? b.from, b.end ?? b.to] : [];
+  const a = parseClock(pair[0]);
+  const e = parseClock(pair[1]);
+  return a != null && e != null && e > a ? [a, e] : null;
+}
+
+// The chart's own time settings; anything not written is left undefined so the plugin settings fill it in.
+//   timeStep: 30m      snap: 15m
+//   workingHours: { start: "08:00", end: "18:00", breaks: [["12:00", "13:00"]], hideNonWorkingHours: true }
+//   (or nonWorking: normal | shade | hide, showBreaks: false, hideOffDays: true)
+export function readTimeOptions(doc) {
+  const out = {};
+  const step = readMinutes(doc.timeStep ?? doc.timestep);
+  if (step && TIME_STEPS.includes(step)) out.step = step;
+  const snap = readMinutes(doc.snap ?? doc.timeSnap);
+  if (snap && snap >= 1 && snap <= 1440) out.snap = snap;
+  const wh = doc.workingHours ?? doc.workHours;
+  if (wh && typeof wh === "object" && !Array.isArray(wh)) {
+    const a = parseClock(wh.start);
+    const e = parseClock(wh.end);
+    if (a != null && e != null && e > a) out.work = { start: a, end: e };
+    if (Array.isArray(wh.breaks) || typeof wh.breaks === "string") {
+      let list = typeof wh.breaks === "string" ? [wh.breaks] : wh.breaks;
+      // a single pair written flat: breaks: ["12:00", "13:00"]
+      if (list.length === 2 && list.every((x) => typeof x !== "object" && parseClock(x) != null)) list = [list];
+      out.breaks = list.map(readBreak).filter(Boolean);
+    }
+    const nw = String(wh.nonWorking ?? doc.nonWorking ?? "").toLowerCase();
+    if (NON_WORKING.includes(nw)) out.nonWorking = nw;
+    else if (wh.hideNonWorkingHours === true) out.nonWorking = "hide";
+    else if (wh.hideNonWorkingHours === false) out.nonWorking = "shade";
+    if (typeof wh.showBreaks === "boolean") out.showBreaks = wh.showBreaks;
+    if (typeof wh.hideOffDays === "boolean") out.hideOffDays = wh.hideOffDays;
+  } else {
+    const nw = String(doc.nonWorking ?? "").toLowerCase();
+    if (NON_WORKING.includes(nw)) out.nonWorking = nw;
+  }
+  return out;
 }
 
 export function readBlockOptions(doc) {
@@ -289,17 +386,21 @@ export function readBlockOptions(doc) {
   const mode = MODES[String(doc.mode).toLowerCase()] ?? "both";
   const h = Number(doc.height);
   const height = Number.isFinite(h) ? Math.min(1600, Math.max(200, Math.round(h))) : 520;
+  const heightSet = Number.isFinite(h); // Enhanced: a chart with its own height keeps it (fixed height)
+  const mh = doc.maxHeight;
+  const maxHeight = mh === false || mh === 0 || /^(none|off|unlimited|0)$/i.test(String(mh ?? "").trim()) ? 0 : Number.isFinite(Number(mh)) && Number(mh) > 0 ? Math.min(4000, Math.max(160, Math.round(Number(mh)))) : null;
   const p = Number(doc.padding);
   const padding = Number.isFinite(p) ? Math.min(365, Math.max(0, Math.round(p))) : 7;
   const collapsed = doc.collapsed === true || doc.startCollapsed === true;
   const title = doc.title != null && String(doc.title).trim() ? String(doc.title).trim() : null;
   return {
-    scale, mode, height, padding, hatch: doc.hatch !== false, progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
+    scale, mode, height, heightSet, maxHeight, padding, hatch: doc.hatch !== false, progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
     // how the table colours task names: a family colour per branch, by status, or not at all
     nameColors: ["tree", "status", "none"].includes(doc.nameColors) ? doc.nameColors : "tree",
     tagLabels: doc.tagLabels !== false, // small tag labels beside the bars
     sort: parseSortSpec(doc.sort),
     columns: readColumns(doc.columns), table: readTable(doc.table), title,
+    time: readTimeOptions(doc), // Enhanced: hour scale settings written in this chart
   };
 }
 

@@ -57,6 +57,7 @@ export class Plugin extends Component {
     this.processors[lang] = fn;
   }
   addSettingTab(tab) { this.tabs.push(tab); }
+  addCommand(cmd) { (this.commands ??= {})[cmd.id] = cmd; return cmd; }
 }
 
 export class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = document.createElement("div"); } }

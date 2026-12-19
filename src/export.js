@@ -57,13 +57,13 @@ export const longDate = (d) => fmtDate(d, "ymd");
 // Works out every size once: row height, column widths, the axis and the bars.
 // density "screen" matches the on-screen chart; "print" is more compact.
 // fit = { width, minTimeline } squeezes the timeline so the whole chart is about `width` px wide.
-export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode, opts, today, density = "screen", fit = null, measure = estimate, widths = {}, allTasks = null, colorSeed = "" }) {
+export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode, opts, today, now = today, density = "screen", fit = null, measure = estimate, widths = {}, allTasks = null, colorSeed = "" }) {
   const print = density === "print";
   const rowH = print ? 30 : 40;
   const barTop = print ? 6 : 7;
   const headH = print ? 48 : 56;
   const px = print ? 12 : 13;
-  const env = { today };
+  const env = { today, now };
 
   // Same widths as on screen: fit the text, unless a column was dragged to a size.
   const W = columnWidths({ tasks, columns, measure, env, px, manual: widths, headPad: 22 });
@@ -77,16 +77,22 @@ export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode
   });
   const tableTotal = x; // name + detail columns
 
-  let axis = makeAxis(tasks, today, scale, opts.padding, undefined, markerDates(opts));
+  let axis = makeAxis(tasks, today, scale, opts.padding, undefined, markerDates(opts), opts.time);
   if (fit) {
-    const span = (+axis.end - +axis.start) / DAY;
     const target = Math.max(fit.minTimeline ?? 360, fit.width - tableTotal);
-    const ppd = Math.min(axis.ppd, target / span);
-    if (ppd < axis.ppd - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, ppd, markerDates(opts));
+    if (axis.scale === "hour") {
+      // the hour scale's override is pixels per hour; the axis (and its labels) are laid out again at that size
+      const pph = Math.min(axis.pph, (axis.pph * target) / Math.max(1, axis.width));
+      if (pph < axis.pph - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, pph, markerDates(opts), opts.time);
+    } else {
+      const span = (+axis.end - +axis.start) / DAY;
+      const ppd = Math.min(axis.ppd, target / span);
+      if (ppd < axis.ppd - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, ppd, markerDates(opts), opts.time);
+    }
   }
   const bars = bodyBars(tasks, axis, mode, opts, today, { rowH, barTop });
   const tags = opts.tagLabels === false ? new Map() : tagLabels(tasks, bars, axis, (t, size) => measure(t, size, false), px - 3);
-  return { tasks, allTasks: allTasks ?? tasks, colorSeed, collapsed, cols, nameW, tableTotal, axis, bars, tags, rowH, headH, barTop, px, width: tableTotal + axis.width, scale, mode, opts, today, env, density };
+  return { tasks, allTasks: allTasks ?? tasks, colorSeed, collapsed, cols, nameW, tableTotal, axis, bars, tags, rowH, headH, barTop, px, width: tableTotal + axis.width, scale, mode, opts, today, now, env, density };
 }
 
 // ---- Legend ----------------------------------------------------------------------------------
@@ -218,7 +224,9 @@ export function renderSvg(model, o = {}) {
     if (axis.bottom.length && axis.bottom.every((c) => { const t = variant(c, v); return t && measure(t, hfont, false) <= c.to - c.from - 3; })) bv = v;
   }
   // Top tier: cells differ in width (partial months at the ends), so each takes the longest label that fits.
+  const hour = axis.scale === "hour";
   const hdr = headerShapes(axis, headH, (c, isTop) => {
+    if (!isTop && hour) return c.labelOK && measure(c.label, hfont, false) <= 60 ? c.label : null; // the axis spaced these
     if (!isTop) return bv >= 0 ? variant(c, bv) : null;
     for (let v = 0; v <= 2; v++) {
       const t = variant(c, v);
@@ -229,7 +237,8 @@ export function renderSvg(model, o = {}) {
   out.push(`<g transform="translate(${n(tableTotal)} 0)">`);
   for (const l of hdr.lines) {
     if (thin && l.x1 === l.x2 && l.y1 >= hdr.tier) continue;
-    out.push(line(l.x1, l.y1, l.x2, l.y2));
+    if (l.minor && thin) continue;
+    out.push(line(l.x1, l.y1, l.x2, l.y2, l.minor ? dim : l.day ? ' stroke-width="1.5"' : ""));
   }
   for (const t of hdr.texts) {
     out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" ? ' text-anchor="middle"' : ""}${t.top ? ' font-weight="600"' : ""} fill="${T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
@@ -242,14 +251,20 @@ export function renderSvg(model, o = {}) {
   const grid = thin ? axis.top.map((t) => t.to) : axis.bottom.map((b) => b.to);
   out.push(`<g transform="translate(${n(tableTotal)} 0)">`);
   for (const w of weekendSpans(axis, model.opts)) out.push(`<rect x="${n(w.x)}" y="0" width="${n(w.w)}" height="${n(bodyH)}" fill="${T.fg}" fill-opacity="0.06"/>`);
-  for (const gx of grid) out.push(line(gx, 0, gx, bodyH, dim));
+  if (hour) {
+    // non-working hours (shaded), breaks, and the minor ticks drawn fainter
+    for (const s of axis.offSpans) out.push(`<rect x="${n(s.x)}" y="0" width="${n(s.w)}" height="${n(bodyH)}" fill="${s.kind === "break" ? "#f59e0b" : T.fg}" fill-opacity="${s.kind === "break" ? 0.1 : 0.06}"/>`);
+    for (const b of thin ? [] : axis.bottom) out.push(line(b.to, 0, b.to, bodyH, b.minor ? ` stroke-opacity="${T.lineAlpha / 2.5}"` : dim));
+    for (const d of axis.top) if (d.from > 0) out.push(line(d.from, 0, d.from, bodyH, ' stroke-width="1.5"'));
+    for (const sm of axis.seams) out.push(`<line x1="${n(sm.x)}" y1="0" x2="${n(sm.x)}" y2="${n(bodyH)}" stroke="${T.accent}" stroke-opacity=".55" stroke-dasharray="3 3"/>`);
+  } else for (const gx of grid) out.push(line(gx, 0, gx, bodyH, dim));
   out.push(`</g>`);
   for (let i = 1; i <= rows; i++) out.push(line(0, i * rowH, model.width, i * rowH, dim));
 
   for (let r = rowStart; r < rowEnd; r++) {
     const t = tasks[r];
     const cy = (r - rowStart) * rowH + rowH / 2;
-    const status = taskStatus(t, model.today);
+    const status = taskStatus(t, model.today, model.now);
     const ix = 10 + (t.depth ?? 0) * 18;
     const mode_ = model.opts.nameColors ?? "tree";
     const chevColor = mode_ === "status" ? T.status[status] : T.fg;
@@ -281,7 +296,8 @@ export function renderSvg(model, o = {}) {
     const y = (b.row - rowStart) * rowH + b.y;
     const geo = `x="${n(b.x)}" y="${n(y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.rx)}"`;
     const col = b.color ? esc(b.color) : null;
-    if (b.kind === "plan") out.push(`<rect ${geo} fill="${col ?? T.plan}"/>`);
+    const squeeze = b.squeezed ? ` stroke="${T.accent}" stroke-width="1.5" stroke-dasharray="3 2"` : "";
+    if (b.kind === "plan") out.push(`<rect ${geo} fill="${col ?? T.plan}"${squeeze}/>`);
     else if (b.kind === "actual") out.push(`<rect ${geo} fill="${model.opts.hatch ? `url(#${hatchId(b.color)})` : col ?? T.actual}" stroke="${col ?? T.actual}" stroke-width="1.5"/>`);
     else out.push(`<rect ${geo} fill="${col ?? T.actual}" fill-opacity="0.28" stroke="${col ?? T.actual}" stroke-width="${small ? 2 : 2.5}" stroke-dasharray="${small ? "5 3" : "7 4"}"/>`);
     if (b.label) out.push(`<text x="${n(b.label.x)}" y="${n((b.row - rowStart) * rowH + b.label.y)}" dy=".35em" text-anchor="middle" font-size="${px - 2}" font-weight="700" fill="${T.fg}">${esc(b.label.text)}</text>`);
@@ -372,8 +388,8 @@ const csvCell = (v) => {
 };
 
 // Every task (collapsed or not) with its level, then the chosen columns as plain values: ISO dates, numbers.
-export function buildCsv(tasks, columns, today) {
-  const env = { today };
+export function buildCsv(tasks, columns, today, now = today) {
+  const env = { today, now };
   const rows = [[tr("ex.task"), tr("ex.level"), ...columns.map((c) => c.label)]];
   for (const t of tasks) {
     rows.push([t.name, (t.depth ?? 0) + 1, ...columns.map((c) => (c.raw ? c.raw(t, env) : cellText(c, t, env)))]);

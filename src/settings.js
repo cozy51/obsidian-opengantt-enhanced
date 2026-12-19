@@ -49,7 +49,28 @@ export const DEFAULT_SETTINGS = {
   holidayNames: true,
   companyHolidays: "",
   customCss: "",
+  // Enhanced: hour scale defaults (each chart can override them in its YAML or from its toolbar)
+  timeStep: 30,
+  timeSnap: 15,
+  workStart: "08:00",
+  workEnd: "18:00",
+  breakStart: "12:00",
+  breakEnd: "13:00",
+  nonWorking: "shade", // normal | shade | hide
+  showBreaks: true,
+  hideOffDays: false,
+  // Enhanced: height and scrolling (each chart can override the height from its ⋯ menu, or `height` / `maxHeight`)
+  heightMode: "auto", // auto | fixed
+  maxHeight: 600, // px, 0 = no limit
+  alwaysHBar: true,
+  shiftWheel: true,
+  dragPan: true,
+  keepScroll: true,
+  pinNames: true,
 };
+
+export const TIME_STEP_CHOICES = [5, 10, 15, 30, 60];
+export const SNAP_CHOICES = [1, 5, 10, 15, 30, 60];
 
 export const LIMITS = { rowHeight: [24, 80], fontSize: [10, 20], nameWidth: [0, 900], barHeight: [6, 70], barRadius: [0, 20] };
 export const clampSetting = (k, v) => {
@@ -66,6 +87,14 @@ const L = {
     simple: "Simple", standard: "Standard", custom: "Custom", tbButtons: "Buttons shown in custom mode",
     legend: "Legend", legendDesc: "Show the legend under the toolbar. Each chart can still toggle it.", legendAuto: "Automatic (hidden in simple mode)", show: "Show", hide: "Hide",
     sticky: "Keep the toolbar visible", stickyDesc: "The toolbar sticks to the top while you scroll the note.",
+    scrolling: "Height and scrolling", scrollingDesc: "Defaults for every chart. A chart can change its height from the ⋯ menu (Chart height and scrolling) or with height / maxHeight in its YAML.",
+    heightMode: "Height", heightModeDesc: "Automatic: as tall as the visible rows. Fixed: the YAML's height (or 520 px); dragging a chart's bottom edge fixes that chart's height.",
+    hmAuto: "Automatic", hmFixed: "Fixed",
+    maxHeight: "Maximum height (px)", maxHeightDesc: "Automatic height stops here and the rows scroll inside the chart. 0 = no limit.",
+    alwaysHBar: "Always show the horizontal scrollbar", alwaysHBarDesc: "When the timeline is wider than the chart. Off: shown while the pointer is over the chart.",
+    shiftWheel: "Shift + wheel scrolls sideways", dragPan: "Drag the empty timeline to scroll sideways",
+    keepScroll: "Remember scroll positions", keepScrollDesc: "Each chart reopens where you left it.",
+    pinNames: "Keep the task name column in place", pinNamesDesc: "The names (and the information columns) stay on the left while the timeline scrolls.",
     design: "Design", theme: "Design preset", themeDesc: "Obsidian standard follows your Obsidian theme (light, dark, Minimal...).",
     colors: "Custom colours", colorsDesc: "Leave a colour empty to use the preset's colour.", reset: "Reset",
     c_bg: "Background", c_headerBg: "Header background", c_text: "Text", c_plan: "Planned bar", c_actual: "Actual bar", c_progress: "Progress bar",
@@ -77,10 +106,14 @@ const L = {
     calendar: "Calendar", shade: "Shade holidays", shadeDesc: "Colour Saturdays, Sundays, public and company holidays (day and week scales). Only the shading changes; dates are not affected.",
     sat: "Saturday", sun: "Sunday", jp: "Japanese public holidays", names: "Show holiday names", company: "Company holidays",
     companyDesc: "One per line: 2026-12-29, 2026-12-29..2027-01-03 Year-end, or 12-29..01-03 Year-end (every year).",
+    hours: "Hour scale", hoursDesc: "Defaults for the hour scale. A chart can override them (timeStep, snap, workingHours in its YAML, or the clock button on its toolbar).",
+    timeStep: "Tick interval", timeSnap: "Drag snaps to", workStart: "Working day starts", workEnd: "Working day ends", breakStart: "Lunch break starts", breakEnd: "Lunch break ends",
+    nonWorking: "Non-working hours", nwNormal: "Normal", nwShade: "Shaded", nwHide: "Hidden (compress the time axis)", showBreaks: "Show the lunch break", showBreaksDesc: "Off: hidden when non-working hours are hidden, otherwise not shaded.",
+    hideOffDays: "Hide days off when compressing", hideOffDaysDesc: "Saturdays, Sundays and holidays (as shaded above) disappear when non-working hours are hidden.", minutes: "{n} min", badTime: "Use HH:MM, e.g. 08:30.",
     data: "Saved view settings", views: "Per-chart view settings", viewsDesc: "{n} charts remember their scale, columns, scroll position and more.",
     clearViews: "Clear all", resetAll: "Reset all settings", resetAllDesc: "Back to the defaults. Charts and notes are not changed.", resetDone: "Settings were reset.", cleared: "Saved view settings were cleared.",
     conflict: "The original OpenGantt plugin is also enabled. Both draw ```gantt blocks; disable one of them, or use ```gantt-enhanced blocks.",
-    b_add: "Add task", b_undo: "Undo", b_redo: "Redo", b_edit: "Edit", b_today: "Today", b_fit: "Fit all", b_scale: "Day / Week / Month / Year", b_mode: "Plan / Actual / Both",
+    b_add: "Add task", b_undo: "Undo", b_redo: "Redo", b_edit: "Edit", b_today: "Today", b_fit: "Fit all", b_scale: "Hour / Day / Week / Month / Year", b_mode: "Plan / Actual / Both",
     b_expand: "Expand / collapse all", b_table: "Table", b_columns: "Columns", b_sort: "Sort", b_filter: "Filter tasks", b_legend: "Legend", b_print: "Print", b_export: "Export",
     b_theme: "Theme", b_help: "Help", b_reset: "Reset", b_fullscreen: "Full screen", b_settings: "Settings",
   },
@@ -90,6 +123,14 @@ const L = {
     simple: "シンプル", standard: "標準", custom: "カスタム", tbButtons: "カスタムモードで表示するボタン",
     legend: "凡例", legendDesc: "ツールバーの下に凡例を表示します。チャートごとに切り替えることもできます。", legendAuto: "自動（シンプルモードでは非表示）", show: "表示", hide: "非表示",
     sticky: "ツールバーを固定", stickyDesc: "ノートをスクロールしてもツールバーを上部に表示し続けます。",
+    scrolling: "高さとスクロール", scrollingDesc: "全チャートの初期値です。チャートごとに「⋯」→「高さとスクロールの設定」または YAML の height・maxHeight で変更できます。",
+    heightMode: "高さ設定モード", heightModeDesc: "自動調整：表示中の行数に合わせた高さ。固定：YAML の height（なければ 520px）。チャート下端をドラッグするとそのチャートは固定になります。",
+    hmAuto: "自動調整", hmFixed: "固定",
+    maxHeight: "最大高さ（px）", maxHeightDesc: "自動調整はこの高さまで。超えるとチャート内で縦スクロールします。0 で制限なし。",
+    alwaysHBar: "横スクロールバーを常に表示", alwaysHBarDesc: "時間軸がチャートの幅より長いとき。オフにするとチャートにポインターを乗せたときだけ表示します。",
+    shiftWheel: "Shift＋ホイールで横移動", dragPan: "空白部分のドラッグで横移動",
+    keepScroll: "スクロール位置を保存", keepScrollDesc: "チャートごとに前回のスクロール位置で開きます。",
+    pinNames: "タスク名列を固定", pinNamesDesc: "横スクロールしてもタスク名（とタスク情報の列）を左に表示し続けます。",
     design: "デザイン", theme: "デザインプリセット", themeDesc: "「Obsidian標準」はObsidianのテーマ（ライト・ダーク・Minimalなど）に追従します。",
     colors: "カスタム配色", colorsDesc: "空欄の色はプリセットの色を使います。", reset: "リセット",
     c_bg: "背景色", c_headerBg: "ヘッダー背景色", c_text: "文字色", c_plan: "予定バーの色", c_actual: "実績バーの色", c_progress: "進捗バーの色",
@@ -101,10 +142,14 @@ const L = {
     calendar: "カレンダー", shade: "休日を色分け表示", shadeDesc: "土曜・日曜・祝日・会社休日を色分けします（日・週表示）。表示の色だけが変わり、日付計算には影響しません。",
     sat: "土曜日", sun: "日曜日", jp: "日本の祝日", names: "祝日名を表示", company: "会社休日",
     companyDesc: "1行に1件：2026-12-29、2026-12-29..2027-01-03 年末年始、または 12-29..01-03 年末年始（毎年）。",
+    hours: "時間表示", hoursDesc: "時間表示の初期値です。チャートごとに YAML（timeStep・snap・workingHours）またはツールバーの時計ボタンで変更できます。",
+    timeStep: "目盛り間隔", timeSnap: "ドラッグのスナップ間隔", workStart: "作業開始時刻", workEnd: "作業終了時刻", breakStart: "昼休み開始", breakEnd: "昼休み終了",
+    nonWorking: "非稼働時間の表示", nwNormal: "通常表示", nwShade: "背景色で区別", nwHide: "非表示（時間軸を圧縮）", showBreaks: "昼休みを表示", showBreaksDesc: "オフ：非稼働時間を非表示にしているときは昼休みも詰め、それ以外では色を付けません。",
+    hideOffDays: "圧縮時に休日を詰める", hideOffDaysDesc: "非稼働時間を非表示にしているとき、土日・祝日・会社休日（上の色分け設定に従う）も詰めて表示します。", minutes: "{n}分", badTime: "HH:MM 形式で入力してください（例 08:30）。",
     data: "保存された表示設定", views: "チャートごとの表示設定", viewsDesc: "{n} 件のチャートが表示単位・表示列・スクロール位置などを記憶しています。",
     clearViews: "すべて消去", resetAll: "すべての設定を初期化", resetAllDesc: "初期設定に戻します。チャートやノートは変更されません。", resetDone: "設定を初期化しました。", cleared: "保存された表示設定を消去しました。",
     conflict: "オリジナルの OpenGantt プラグインも有効になっています。どちらも ```gantt ブロックを描画するため、どちらかを無効にするか、```gantt-enhanced ブロックを使ってください。",
-    b_add: "タスク追加", b_undo: "元に戻す", b_redo: "やり直し", b_edit: "編集", b_today: "今日", b_fit: "全体表示", b_scale: "日・週・月・年", b_mode: "予定・実績",
+    b_add: "タスク追加", b_undo: "元に戻す", b_redo: "やり直し", b_edit: "編集", b_today: "今日", b_fit: "全体表示", b_scale: "時間・日・週・月・年", b_mode: "予定・実績",
     b_expand: "すべて展開・折りたたみ", b_table: "表", b_columns: "表示列", b_sort: "並べ替え", b_filter: "タスク検索", b_legend: "凡例", b_print: "印刷", b_export: "出力",
     b_theme: "テーマ", b_help: "ヘルプ", b_reset: "リセット", b_fullscreen: "全画面", b_settings: "設定",
   },
@@ -170,6 +215,30 @@ export class GanttSettingTab extends PluginSettingTab {
       .setValue(!!st.stickyToolbar)
       .onChange((v) => save({ stickyToolbar: v })));
 
+    // ---- height and scrolling (Enhanced) ----
+    new Setting(el).setName(s("scrolling")).setDesc(s("scrollingDesc")).setHeading();
+    new Setting(el).setName(s("heightMode")).setDesc(s("heightModeDesc")).addDropdown((d) => d
+      .addOptions({ auto: s("hmAuto"), fixed: s("hmFixed") })
+      .setValue(st.heightMode === "fixed" ? "fixed" : "auto")
+      .onChange((v) => save({ heightMode: v })));
+    new Setting(el).setName(s("maxHeight")).setDesc(s("maxHeightDesc")).addText((tx) => {
+      tx.inputEl.type = "number";
+      tx.inputEl.min = "0";
+      tx.inputEl.step = "20";
+      tx.setValue(String(st.maxHeight ?? 600));
+      tx.inputEl.addEventListener("change", () => {
+        const n = Math.round(Number(tx.getValue()));
+        const v = Number.isFinite(n) && n > 0 ? Math.min(4000, Math.max(160, n)) : 0;
+        tx.setValue(String(v));
+        save({ maxHeight: v });
+      });
+    }).addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip(s("reset")).onClick(() => save({ maxHeight: DEFAULT_SETTINGS.maxHeight }, { redisplay: true })));
+    for (const key of ["alwaysHBar", "shiftWheel", "dragPan", "keepScroll", "pinNames"]) {
+      const set = new Setting(el).setName(s(key));
+      if (L.en[`${key}Desc`]) set.setDesc(s(`${key}Desc`));
+      set.addToggle((tg) => tg.setValue(st[key] !== false).onChange((v) => save({ [key]: v })));
+    }
+
     // ---- design ----
     new Setting(el).setName(s("design")).setHeading();
     new Setting(el).setName(s("theme")).setDesc(s("themeDesc")).addDropdown((d) => {
@@ -227,6 +296,30 @@ export class GanttSettingTab extends PluginSettingTab {
       let timer = 0;
       ta.onChange((v) => { clearTimeout(timer); timer = window.setTimeout(() => save({ companyHolidays: v }), 500); });
     });
+
+    // ---- hour scale ----
+    new Setting(el).setName(s("hours")).setDesc(s("hoursDesc")).setHeading();
+    const minutes = (key, choices) => new Setting(el).setName(s(key)).addDropdown((d) => {
+      for (const n of choices) d.addOption(String(n), s("minutes", { n }));
+      d.setValue(String(st[key])).onChange((v) => save({ [key]: Number(v) }));
+    });
+    minutes("timeStep", TIME_STEP_CHOICES);
+    minutes("timeSnap", SNAP_CHOICES);
+    const clock = (key) => new Setting(el).setName(s(key)).addText((tx) => {
+      tx.inputEl.type = "time";
+      tx.setValue(st[key]);
+      tx.inputEl.addEventListener("change", () => {
+        const v = tx.getValue().trim();
+        if (!/^\d{1,2}:\d{2}$/.test(v)) { new Notice(s("badTime")); tx.setValue(st[key]); return; }
+        save({ [key]: v.padStart(5, "0") });
+      });
+    });
+    for (const k of ["workStart", "workEnd", "breakStart", "breakEnd"]) clock(k);
+    new Setting(el).setName(s("nonWorking")).addDropdown((d) => d
+      .addOption("normal", s("nwNormal")).addOption("shade", s("nwShade")).addOption("hide", s("nwHide"))
+      .setValue(st.nonWorking).onChange((v) => save({ nonWorking: v })));
+    new Setting(el).setName(s("showBreaks")).setDesc(s("showBreaksDesc")).addToggle((tg) => tg.setValue(!!st.showBreaks).onChange((v) => save({ showBreaks: v })));
+    new Setting(el).setName(s("hideOffDays")).setDesc(s("hideOffDaysDesc")).addToggle((tg) => tg.setValue(!!st.hideOffDays).onChange((v) => save({ hideOffDays: v })));
 
     // ---- saved state ----
     new Setting(el).setName(s("data")).setHeading();
