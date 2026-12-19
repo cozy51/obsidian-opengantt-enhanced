@@ -10,7 +10,7 @@ export const DAY = 86400000;
 export const PPD = { day: 28, week: 9, month: 3, year: 0.9 }; // pixels per day for each scale
 // Enhanced hour scale: one tick of the chosen step is TICK_PX wide (30 min -> 56 px an hour).
 export const TICK_PX = 28;
-export const DEFAULT_TIME = { step: 30, snap: 15, work: { start: 480, end: 1080 }, breaks: [[720, 780]], nonWorking: "shade", showBreaks: true, hideOffDays: false };
+export const DEFAULT_TIME = { step: 30, snap: 15, work: { start: 480, end: 1080 }, breaks: [[720, 780]], nonWorking: "shade", showBreaks: true, hideOffDays: false, free: 0 };
 
 const utc = (y, m, d) => new Date(Date.UTC(y, m, d));
 const addDays = (d, n) => new Date(+d + n * DAY);
@@ -214,10 +214,51 @@ function hourAxis(tasks, today, ppdOverride, extra, opt) {
     if (cfg.showBreaks) for (const [a, b] of cfg.breaks) shadeSpan(base + a * MINUTE, base + b * MINUTE, "break");
   }
 
+  // Free time (for finding a meeting slot): drawn wherever it is on the axis.
+  const freeSpans = freeSlots(cfg.busy ?? tasks, days.map((d) => d.date), cfg)
+    .map((f) => ({ ...f, x: x(f.a), w: x(f.b) - x(f.a) }))
+    .filter((f) => f.w > 0.5);
+
   return {
     start: new Date(first), end: new Date(last), scale: "hour", ppd: pph * 24, pph, step, snap: cfg.snap, width, x, time, hiddenIn,
-    bottom, top, days, seams, offSpans, windows, todayX: x(now), now: new Date(now), nowInside: now >= first && now < last, config: cfg,
+    bottom, top, days, seams, offSpans, freeSpans, windows, todayX: x(now), now: new Date(now), nowInside: now >= first && now < last, config: cfg,
   };
+}
+
+// Enhanced: free time, for finding a slot for a meeting. Working hours (less the breaks and days off) on the given
+// days that no task takes up, at least `cfg.free` minutes long and not already past (`cfg.now`, rounded up to the
+// snap). Every task without children counts, plan and actual alike; a date-only range takes up its whole days.
+// Returns [{ a, b }] (ms, wall-clock UTC), in time order. `cfg.free` 0 (or unset) means none.
+export function freeSlots(tasks, days, cfg) {
+  const min = Number(cfg?.free) || 0;
+  if (!(min > 0) || !cfg.work) return [];
+  const busy = [];
+  for (const t of tasks) {
+    if (t.hasChildren) continue;
+    for (const s of [...planSegsOf(t), ...factSegsOf(t)]) {
+      const a = +s.start;
+      const b = segStop(s);
+      if (Number.isFinite(a) && b > a) busy.push([a, b]);
+    }
+  }
+  busy.sort((p, q) => p[0] - q[0]);
+  const snap = Math.max(1, cfg.snap || 1) * MINUTE;
+  const now = cfg.now != null ? Math.ceil(+cfg.now / snap) * snap : -Infinity;
+  const out = [];
+  const keep = (a, b) => { if (b - a >= min * MINUTE) out.push({ a, b }); };
+  for (const day of days) {
+    for (const [wa, b] of workIntervals(day, { start: cfg.work.start, end: cfg.work.end, breaks: cfg.breaks ?? [] }, cfg.offDay ?? null)) {
+      let cur = Math.max(wa, now);
+      for (const [x, y] of busy) {
+        if (cur >= b || x >= b) break;
+        if (y <= cur) continue;
+        if (x > cur) keep(cur, x);
+        cur = Math.max(cur, y);
+      }
+      if (cur < b) keep(cur, b);
+    }
+  }
+  return out;
 }
 
 // ---- Markers, weekends and colours ----------------------------------------------------------

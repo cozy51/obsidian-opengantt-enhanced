@@ -13,7 +13,8 @@
 import { h, clear } from "./dom.js";
 import { canonicalDoc, dumpYaml, emptyRow, ops, rowAt, walkRows } from "./serialize.js";
 import { parseDuration, readBlockOptions } from "./model.js";
-import { parseSpan } from "./datetime.js";
+import { parseSpan, durationText, MINUTE } from "./datetime.js";
+import { FREE_CHOICES } from "./sample.js";
 import { buildColumns, humanize } from "./columns.js";
 import { parseSortSpec } from "./arrange.js";
 import { t as tr } from "./i18n.js";
@@ -23,6 +24,13 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 const COLOR_OK = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
 const SCALES = () => ["hour", "day", "week", "month", "year"].map((k) => [k, tr(`tb.${k}`)]);
 const STEPS = () => [5, 10, 15, 30, 60].map((n) => [`${n}m`, tr("tm.min", { n })]);
+// Enhanced: `freeTime:` as written -> the choice shown ("" not set, "false" off, "60m" ...).
+const freeValue = (v) => (v == null ? "" : v === true ? "30m" : v === false ? "false" : typeof v === "number" ? `${v}m` : String(v));
+const FREES = (cur) => {
+  const list = [["", "–"], ["false", tr("free.off")], ...FREE_CHOICES.map((n) => [`${n}m`, tr("free.atLeast", { d: durationText(n * MINUTE, tr) })])];
+  if (cur && !list.some(([v]) => v === cur)) list.push([cur, cur]);
+  return list;
+};
 
 // Enhanced: a date input and a time input for one value ("2026-12-21" or "2026-12-21 08:30"). An empty time keeps the
 // value date-only, so a chart without times never gains them by being edited here.
@@ -135,6 +143,7 @@ export function createVisualEditor({ parse, setText }) {
         field(tr("tm.nonWorking"), select([["", "–"], ["normal", tr("tm.normal")], ["shade", tr("tm.shade")], ["hide", tr("tm.hide")]], workOpt("nonWorking") ?? (workOpt("hideNonWorkingHours") === true ? "hide" : ""), (v) => setWork({ nonWorking: v || undefined, hideNonWorkingHours: undefined }))),
         field(tr("tm.work"), clockPair(workOpt("start"), workOpt("end"), (a, b) => setWork({ start: a || undefined, end: b || undefined }))),
         field(tr("tm.break"), clockPair(breakOf(0)[0], breakOf(0)[1], (a, b) => setWork({ breaks: a && b ? [[a, b]] : undefined }))),
+        field(tr("free.show"), select(FREES(freeValue(o.freeTime)), freeValue(o.freeTime), (v) => setOpt("freeTime", v === "false" ? false : v, ""))),
         field(tr("ve.show"), select(MODES(), o.mode ?? DEFAULTS.mode, (v) => setOpt("mode", v, DEFAULTS.mode))),
         field(tr("ve.height"), number(o.height ?? DEFAULTS.height, (v) => setOpt("height", v, DEFAULTS.height), { min: 200, step: 20 })),
         field(tr("ve.padding"), number(o.padding ?? DEFAULTS.padding, (v) => setOpt("padding", v, DEFAULTS.padding), { min: 0 })),

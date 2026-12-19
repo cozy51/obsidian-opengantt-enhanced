@@ -3,7 +3,7 @@ import "./styles.css";
 import { buildTasks, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml, toDate, parseDuration } from "./model.js";
 import { filterTasks, sortTasks, allTags } from "./arrange.js";
 import { nameColors } from "./tree-colors.js";
-import { tagColor, TAG_ICON_D, makeAxis, PPD, DAY } from "./timeline.js";
+import { tagColor, TAG_ICON_D, makeAxis, freeSlots, PPD, DAY } from "./timeline.js";
 import { THEMES, DEFAULT_THEME, themeList, themeName, getTheme, schemeOf, customCssTemplate, installThemeStyles } from "./themes.js";
 import { h, svgNode } from "./dom.js";
 import { openDialog } from "./dialog.js";
@@ -19,7 +19,7 @@ import { nowWall, resolveRange as resolveTimed, writeRange, segStop, parseSpan, 
 import { holidayMap, parseCompanyHolidays } from "./holidays.js";
 import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
 import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
-import { sampleYaml, blankYaml, dayScheduleYaml, daysScheduleYaml, fence, blockForCursor } from "./sample.js";
+import { sampleYaml, blankYaml, dayScheduleYaml, daysScheduleYaml, meetingYaml, FREE_CHOICES, fence, blockForCursor } from "./sample.js";
 import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting, TIME_STEP_CHOICES, SNAP_CHOICES } from "./settings.js";
 
 const SCALES = ["hour", "day", "week", "month", "year"];
@@ -299,6 +299,7 @@ class GanttBlock extends MarkdownRenderChild {
       step: pick("step", st.timeStep ?? 30), snap: pick("snap", st.timeSnap ?? 15), work,
       breaks: pick("breaks", bs != null && be != null && be > bs ? [[bs, be]] : []),
       nonWorking: pick("nonWorking", st.nonWorking ?? "shade"), showBreaks: pick("showBreaks", st.showBreaks !== false), hideOffDays: pick("hideOffDays", !!st.hideOffDays),
+      free: pick("free", 0), busy: this.tasks ?? undefined, // free time: every task counts, folded or not
       now: this.now, offDay: this.offDayTest(),
     };
   }
@@ -330,6 +331,23 @@ class GanttBlock extends MarkdownRenderChild {
     for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete cur[k]; else cur[k] = v; }
     this.view({ time: Object.keys(cur).length ? cur : undefined });
     this.draw();
+  }
+
+  // Enhanced: the free time on this chart's days as text, one slot a line, ready to paste into a message when arranging a
+  // meeting. Uses the chart's shortest-slot setting (30 minutes when free time is not shown).
+  freeSlotsText() {
+    const cfg = this.timeConfig();
+    const min = cfg.free > 0 ? cfg.free : 30;
+    const axis = makeAxis(this.visible ?? [], this.today, "hour", this.opts?.padding, undefined, (this.opts?.markers ?? []).map((m) => m.date), { ...cfg, free: 0 });
+    const slots = freeSlots(cfg.busy ?? this.visible ?? [], axis.days.map((d) => d.date), { ...cfg, free: min });
+    const lines = slots.map((f) => t("free.line", { r: fmtTimeRange(f.a, f.b), d: durationText(f.b - f.a, t) }));
+    return { count: slots.length, text: [t("free.head", { d: durationText(min * MINUTE, t) }), ...lines].join("\n") };
+  }
+
+  async copyFreeSlots() {
+    const { count, text } = this.freeSlotsText();
+    if (!count) { new Notice(t("free.none")); return; }
+    try { await navigator.clipboard.writeText(text); new Notice(t("free.copied", { n: count })); } catch { new Notice(t("n.copyFailed")); }
   }
 
   openTimeSettings(anchor) {
@@ -398,6 +416,13 @@ class GanttBlock extends MarkdownRenderChild {
     };
     check(t("tm.showBreaks"), cfg.showBreaks, "showBreaks", cfg.breaks.length > 0, cfg.breaks.length ? "" : t("tm.noBreak"));
     check(t("tm.hideOffDays"), cfg.hideOffDays, "hideOffDays", cfg.nonWorking === "hide", cfg.nonWorking === "hide" ? "" : t("tm.offDaysHint"));
+    // Free time, for finding a slot for a meeting.
+    const frees = [...new Set([...FREE_CHOICES, ...(cfg.free > 0 ? [cfg.free] : [])])].sort((a, b) => a - b); // a YAML value like 45m too
+    select(t("free.show"), [[0, t("free.off")], ...frees.map((n) => [n, t("free.atLeast", { d: durationText(n * MINUTE, t) })])], cfg.free > 0 ? cfg.free : 0, (v) => set({ free: Number(v) }));
+    if (cfg.free > 0) {
+      p.createDiv({ cls: "epq-time-note", text: t("free.about") });
+      p.createEl("button", { cls: "epq-pop-wide", text: t("free.copy") }).addEventListener("click", () => this.copyFreeSlots());
+    }
     p.createDiv({ cls: "epq-time-note", text: `${t(`tm.about.${cfg.nonWorking}`)} ${t("tm.note")}` });
     p.createEl("button", { cls: "epq-pop-wide", text: t("tm.defaults") }).addEventListener("click", () => {
       this.closePopover();
@@ -1573,6 +1598,9 @@ class GanttBlock extends MarkdownRenderChild {
     }
     if (this.state.scale === "hour") {
       menu.addItem((it) => it.setTitle(t("tm.title")).setIcon("clock").onClick(() => this.openTimeSettings(this.btn?.time?.isConnected && !this.btn.time.classList.contains("is-hidden") ? this.btn.time : { x: evt.clientX, y: evt.clientY })));
+      const free = this.timeConfig().free > 0;
+      menu.addItem((it) => it.setTitle(t(free ? "free.hide" : "free.showMenu")).setIcon("calendar-check").onClick(() => this.setTimeOption({ free: free ? 0 : 60 })));
+      menu.addItem((it) => it.setTitle(t("free.copy")).setIcon("clipboard-copy").onClick(() => this.copyFreeSlots()));
       menu.addSeparator();
     }
     menu.addItem((it) => it.setTitle(t("ly.title")).setIcon("ruler").onClick(() => this.openLayoutSettings({ x: evt.clientX, y: evt.clientY })));
@@ -2096,6 +2124,7 @@ export default class EpqGanttPlugin extends Plugin {
     this.addCommand({ id: "insert-empty", name: t("cmd.insertBlank"), editorCallback: (editor) => this.insertBlock(editor, blankYaml()) });
     this.addCommand({ id: "insert-day-schedule", name: t("cmd.insertDay"), editorCallback: (editor) => this.insertBlock(editor, dayScheduleYaml()) });
     this.addCommand({ id: "insert-days-schedule", name: t("cmd.insertDays"), editorCallback: (editor) => this.insertBlock(editor, daysScheduleYaml()) });
+    this.addCommand({ id: "insert-meeting-finder", name: t("cmd.insertMeeting"), editorCallback: (editor) => this.insertBlock(editor, meetingYaml()) });
     this.addCommand({ id: "new-sample-note", name: t("cmd.newSampleNote"), callback: () => this.createSampleNote() });
   }
 

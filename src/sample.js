@@ -103,6 +103,42 @@ export function daysScheduleYaml(today = localToday(), days = 3) {
   return lines.join("\n");
 }
 
+// ---- Enhanced: finding a slot for a meeting ---------------------------------------------------------------------------
+// The shortest free slot choices (minutes) offered for `freeTime`.
+export const FREE_CHOICES = [30, 60, 90, 120];
+
+// The next `n` weekdays after `today` (UTC midnights).
+function nextWeekdays(today, n) {
+  const out = [];
+  for (let d = +today + DAY; out.length < n; d += DAY) {
+    const dow = new Date(d).getUTCDay();
+    if (dow !== 0 && dow !== 6) out.push(new Date(d));
+  }
+  return out;
+}
+
+// One row per person, each with the times they are busy (several ranges in one `plan`); the chart shades the time when
+// everyone is free (at least an hour, in working hours) over the next three weekdays.
+export function meetingYaml(today = localToday()) {
+  const [d0, d1, d2] = nextWeekdays(today, 3);
+  const r = (day, hhmm, span) => `      - [${at(day, 0, hhmm)}, ${span}]`;
+  const person = (label, ranges) => [`  - label: ${label}`, "    plan:", ...ranges];
+  return [
+    `title: ${t("smp.meetTitle")}`,
+    "scale: hour",
+    "freeTime: 60m",
+    `# ${t("smp.meetHint1")}`,
+    `# ${t("smp.meetHint2")}`,
+    "workingHours:",
+    "  hideNonWorkingHours: true",
+    "  hideOffDays: true",
+    "rows:",
+    ...person(t("smp.me"), [r(d0, "09:00", "1h"), r(d0, "14:00", "2h"), r(d1, "10:00", "90m"), r(d2, "13:00", "3h")]),
+    ...person(t("smp.memberA"), [r(d0, "08:00", "3h"), r(d1, "13:00", "2h"), r(d1, "16:00", "1h"), r(d2, "09:00", "2h")]),
+    ...person(t("smp.memberB"), [r(d0, "15:00", "1h"), `      - [${at(d1, 0, "08:30")}, ${at(d1, 0, "11:00")}]`, r(d2, "16:00", "2h")]),
+  ].join("\n");
+}
+
 export function fence(yaml, lang = "gantt") {
   return "```" + lang + "\n" + yaml + "\n```\n";
 }

@@ -11,7 +11,7 @@
 import { isRangeList, readTags } from "./model.js";
 
 const KNOWN_ROW = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag"]);
-const OPT_ORDER = ["title", "scale", "mode", "height", "maxHeight", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns", "timeStep", "snap", "workingHours"];
+const OPT_ORDER = ["title", "scale", "mode", "height", "maxHeight", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns", "timeStep", "snap", "workingHours", "freeTime"];
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const plain = (v) => {

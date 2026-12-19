@@ -18,6 +18,7 @@ editing directly on the chart, and Obsidian theme support**.
 - **Safe saving**: only the chart's own block is rewritten, keeping comments, key order, custom keys, other blocks and the rest of the note. The block is checked before writing; if it changed, nothing is written and the new YAML goes to the clipboard.
 - **Design**: the default "Match Obsidian" preset follows your Obsidian theme (light, dark, Minimal...) and updates when it changes. Presets: Match Obsidian / Light / Dark / Ivory / Blue (plus the original themes). Per-colour overrides, row height, font size, name column width, bar height and radius in the settings. CSS snippets can override `--og-*`, `--tsg-*` and `--oge-*` variables.
 - **Hour scale** (`scale: hour`): Hour | Day | Week | Month | Year in the toolbar; ticks every 5/10/15/30/60 minutes (default 30) with labels that never overlap; a two-row header (date and weekday above, time below), day boundaries, schedules over several days and a "now" line. Working hours (default 8:00–18:00) and a lunch break (12:00–13:00); time outside them can be shown normally, shaded, or hidden (the axis is compressed for display only: saved times never change, and tasks running overnight stay visible with a dashed outline). Lunch, weekends, holidays and company holidays can be shown or hidden. Dragging snaps to 15 minutes by default (move, either end, plan and actual, across days), shows start, end and duration while dragging and saves once on release, with Undo/Redo. Quick edit takes dates and times and a duration (`2h`, `90m`) kept in step with the end, showing elapsed and working time. Tooltips show planned and actual start, end and duration and the differences. Date-only and timed tasks mix freely; switching the scale never rewrites a task. The clock button (or ⋯ → Hour scale) changes the tick, snap, non-working display, working hours and lunch for one chart without touching the note; defaults are in the settings.
+- **Free time for meetings**: on the hour scale, the working time when no row is busy (less lunch and days off, from now on) is shown in green with its length. The shortest slot (30 min to 2 h) is set with the clock button or `freeTime: 60m`; ⋯ → Copy free time copies the slots as text for a message. A "meeting scheduler" template is in the command palette.
 - **Toolbar**: Simple (default), Standard, or Custom (choose each button). Everything hidden is in the ⋯ menu; the toolbar wraps instead of overflowing.
 - **Height and scrolling**: a chart is as tall as its visible rows (toolbar, header, rows and scrollbar, no empty space below), and follows adding, deleting, folding, filtering and row-height changes. Past the maximum height (600 px by default, 0 = no limit) the rows scroll inside the chart under a fixed header; otherwise the wheel scrolls the note as usual. Drag the bottom edge to fix a chart's height (double-click: automatic again); a chart with `height:` in its YAML keeps it. A clearly visible horizontal scrollbar sits right under the last row whenever the timeline is wider than the chart; Shift + wheel, a touchpad swipe and dragging the empty timeline also scroll sideways, while bars keep their own drag. The information columns (progress, dates...) get a pinned pane of their own beside the names, so the timeline keeps at least half the width; the pane scrolls on its own and its border can be dragged. Scroll positions, pane width and height settings are remembered per chart and kept through edits, folding, column changes and full screen; switching the scale keeps the same dates in view.
 - **Display**: sticky name column and date header (optional sticky toolbar), hour/day/week/month/year, today centred, fit all tasks, legend toggle, full screen (inside the Obsidian window, so menus and dialogs keep working).
@@ -42,6 +43,7 @@ Open the command palette (Ctrl/Cmd+P), or type `/` in the editor (with the core 
 | Insert empty Gantt chart | Inserts a chart with one task starting today |
 | Insert one-day work schedule | Inserts today's 8:00–18:00 schedule on the hour scale (30-minute ticks, lunch break) |
 | Insert three-day work schedule | Inserts a three-day schedule from today (a parent per day, plan and actual, an overnight test, non-working hours hidden) |
+| Insert meeting scheduler (find free time) | Inserts a chart of each member's busy times over the next three weekdays, with the time when everyone is free (an hour or more) in green |
 | Create new note with sample Gantt chart | Creates and opens a new note containing the sample |
 
 Then edit it on the chart by dragging or right-clicking. When the original OpenGantt is enabled, the block is inserted as ` ```gantt-enhanced `.
@@ -65,7 +67,7 @@ rows:
 ```
 ````
 
-The YAML is the same as OpenGantt's: see the [YAML reference](docs/ORIGINAL-README.md#-yaml-reference). Enhanced adds the optional top-level keys `id`, `maxHeight` (the most an automatic height grows to, in px; `none` for no limit), and `timeStep`, `snap` and `workingHours` for the hour scale. A chart that sets the original `height` keeps that fixed height.
+The YAML is the same as OpenGantt's: see the [YAML reference](docs/ORIGINAL-README.md#-yaml-reference). Enhanced adds the optional top-level keys `id`, `maxHeight` (the most an automatic height grows to, in px; `none` for no limit), and `timeStep`, `snap`, `workingHours` and `freeTime` for the hour scale. A chart that sets the original `height` keeps that fixed height.
 
 ### Schedules with times
 
@@ -100,6 +102,33 @@ rows:
 - Write times as `"YYYY-MM-DD HH:MM"` (quoted; a `T` also works). The end is a date and time or a length (`30m`, `90m`, `2h`, `1h30m`, `1.5h`, `3d`). An end before the start is swapped for display; impossible dates and times (`2026-02-30`, `25:00`) are ignored.
 - A date without a time still means the whole day. `markers` take times too (`"2026-12-23 15:00 Witness"`).
 - On the day, week, month and year scales timed tasks are drawn on the day grid.
+
+### Finding a free slot for a meeting
+
+Give each person a row and list the times they are busy under `plan` (one row takes several ranges). With `freeTime`, the time when everyone is free is shown in green, with its length.
+
+````markdown
+```gantt
+title: Meeting scheduling
+scale: hour
+freeTime: 60m          # free slots of 60 min or more (30m, 90m, 2h ...; false: off)
+workingHours:
+  hideNonWorkingHours: true
+  hideOffDays: true
+rows:
+  - label: Me
+    plan:
+      - ["2026-12-21 09:00", 1h]
+      - ["2026-12-21 14:00", 2h]
+  - label: Member A
+    plan:
+      - ["2026-12-21 08:00", 3h]
+```
+````
+
+- Free time is working time (from `workingHours` or the settings) less the lunch break, days off (weekends, holidays and company holidays as set) and every row's planned and actual time, from now on.
+- Parent bars don't count (their children do); folded rows do. A date-only range (`[2026-12-22]`) fills its whole day.
+- The clock button chooses the shortest slot (30 min to 2 h) for one chart without touching the note. ⋯ → Copy free time copies the slots as text (`Mon 21 Dec 11:00 – 12:00 (1 h)`) to paste into a message. PNG and SVG exports show them too.
 
 ## Development
 
