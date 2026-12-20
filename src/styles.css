@@ -240,6 +240,14 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
 .epq-marker-mark { fill: var(--tsg-in-progress-fg-color); }
 .epq-marker-text { fill: var(--tsg-in-progress-fg-color); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 3px; pointer-events: none; }
 .epq-today { stroke: var(--tsg-today-line-color); stroke-width: 2; pointer-events: none; }
+/* Enhanced: a long empty stretch cut out of the time axis */
+.epq-gap-band { fill: var(--tsg-foreground-color); fill-opacity: 0.045; }
+.epq-gap-head .epq-gap-band { fill: var(--tsg-header-color, var(--tsg-background-color)); fill-opacity: 1; }
+.epq-gap { pointer-events: none; }
+.epq-gap-cut { fill: none; stroke: var(--og-fg-2, var(--og-fg)); stroke-opacity: 0.45; stroke-width: 1.2; }
+.epq-gap-dur { font-weight: 700; fill: var(--tsg-today-line-color); }
+.epq-gap-word { font-size: 11px; fill: var(--og-fg-2, var(--og-fg)); }
+.epq-gap-text { fill: var(--og-fg-2, var(--og-fg)); font-size: 11px; paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 3px; }
 
 /* Hover tooltip */
 .epq-gantt-tooltip {

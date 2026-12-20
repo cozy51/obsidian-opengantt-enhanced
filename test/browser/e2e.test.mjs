@@ -77,6 +77,8 @@ async function open(opts = {}) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
+  // `opts.now` pins the page's clock (timers still run) for a test whose result depends on where today falls
+  if (opts.now) await page.clock.setFixedTime(new Date(opts.now));
   await page.route("http://oge.test/**", (r) => r.fulfill({ contentType: "text/html", body: html(opts) }));
   await page.goto("http://oge.test/");
   await page.waitForFunction(() => window.__ready === true);
@@ -137,8 +139,10 @@ await test("rename a task inline (double-click, Enter) keeps comments and other 
   await page.close();
 });
 
+// Today before Build's dates (12-16..12-24): otherwise its open actual draws a progress bar over the middle of the plan.
+const BEFORE_BUILD = "2026-12-12T09:00:00Z";
 await test("drag a bar moves both dates by whole days; undo/redo", async () => {
-  const page = await open();
+  const page = await open({ now: BEFORE_BUILD });
   const block = page.locator(".epq-gantt-block").first();
   const bar = block.locator('rect.is-draggable[data-task="r.1"]').first();
   const box = await bar.boundingBox();
@@ -225,7 +229,7 @@ await test("drag a row to reorder", async () => {
 });
 
 await test("quick edit (double-click bar) saves dates and progress", async () => {
-  const page = await open({ lang: "ja" });
+  const page = await open({ lang: "ja", now: BEFORE_BUILD });
   await page.locator(".epq-gantt-block").first().locator('rect.is-draggable[data-task="r.1"]').first().dblclick();
   await page.waitForSelector(".epq-gantt-popover.is-quick");
   const dates = page.locator(".is-quick input[type=date]");
@@ -1167,6 +1171,30 @@ await test("columns: hide one from its header, hide or show the whole table from
   await page.waitForSelector(".epq-gantt-popover.is-columns");
   assert.equal(await note(page), await page.evaluate(() => window.__initialNote), "the note is not touched");
   await page.close();
+});
+
+await test("an old chart cuts the empty time up to today down to a band that says how long ago it ended", async () => {
+  const past = ["```gantt", process.env.GAP_SCALE ? `scale: ${process.env.GAP_SCALE}` : "scale: month", "rows:",
+    "  - label: Milestones", "    children:",
+    "      - label: Kick-off", "        plan: [2025-01-06]",
+    "      - label: Done", "        plan: [2025-03-28]",
+    "  - label: Build", "    plan: [2025-01-14, 2025-03-14]", "    fact: [2025-01-14, 2025-03-21]",
+    "```"].join("\n");
+  const page = await open({ lang: "ja", note: past });
+  const gap = page.locator(".epq-gap-head");
+  assert.equal(await gap.count(), 1);
+  const words = await gap.locator("text").allTextContents();
+  assert.ok(/年|か月/.test(words[0]) && words[1] === "経過", words.join(" | "));
+  assert.match(await page.locator(".epq-gap-text").textContent(), /最後の予定（2025\/3\/28）から .+ 経過/);
+  // today stays on the axis, right of the band
+  const geo = await page.evaluate(() => { const a = document.querySelector(".epq-gantt-host, .epq-gantt").__epqAxis ?? [...document.querySelectorAll("*")].find((e) => e.__epqAxis).__epqAxis; return { g: a.gap.x + a.gap.w, today: a.todayX, w: a.width }; });
+  assert.ok(geo.today > geo.g && geo.today < geo.w);
+  if (process.env.SHOT_GAP) await page.screenshot({ path: process.env.SHOT_GAP, fullPage: true });
+  await page.close();
+  // turned off in the settings: the whole stretch is drawn
+  const off = await open({ lang: "ja", note: past, data: { collapseGap: false } });
+  assert.equal(await off.locator(".epq-gap-head").count(), 0);
+  await off.close();
 });
 
 await browser.close();

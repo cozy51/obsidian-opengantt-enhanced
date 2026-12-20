@@ -3,7 +3,7 @@
 // and the today line ALL go through it, so they can never disagree.
 
 import { planSegsOf, factSegsOf } from "./model.js";
-import { fmtDate } from "./i18n.js";
+import { fmtDate, spanText, t as tr } from "./i18n.js";
 import { segStop, dayOf, workIntervals, HOUR, MINUTE } from "./datetime.js";
 
 export const DAY = 86400000;
@@ -29,23 +29,78 @@ export function nextUnit(d, scale) {
   return addDays(d, 1);
 }
 
+// Enhanced: a long empty stretch between the schedule and today (an old chart, or one far in the future) is cut out of
+// the axis and drawn as a narrow band GAP_PX wide, so the schedule keeps its room and today stays in view. Only when the
+// stretch would be at least GAP_MIN_PX wide at the current zoom. Purely visual: no date is changed by it.
+export const GAP_PX = 88;
+export const GAP_MIN_PX = 240;
+const SIDE_PX = 64;
+// The gap is cut at boundaries of this unit (a year cell may be cut part-way, at a month boundary).
+const GAP_UNIT = { day: "day", week: "week", month: "month", year: "month" };
+
+// Where the empty stretch is, as [a, b) (unit boundaries), or null. `sched` holds the schedule's own dates.
+export function emptyStretch(sched, today, scale, padding, ppd) {
+  if (!sched.length || !today) return null;
+  const u = GAP_UNIT[scale] ?? "day";
+  const smin = Math.min(...sched);
+  const smax = Math.max(...sched);
+  // keep at least SIDE_PX of time on each side of the band, so a year cut part-way still has room for its label
+  const pad = Math.max(padding, Math.ceil(SIDE_PX / ppd));
+  let a;
+  let b;
+  let side;
+  let edge;
+  if (+today > smax) { a = nextUnit(startOfUnit(addDays(new Date(smax), pad), u), u); b = startOfUnit(addDays(today, -pad), u); side = "after"; edge = new Date(smax); }
+  else if (+today < smin) { a = nextUnit(startOfUnit(addDays(today, pad), u), u); b = startOfUnit(addDays(new Date(smin), -pad), u); side = "before"; edge = new Date(smin); }
+  else return null;
+  if (((+b - +a) / DAY) * ppd < GAP_MIN_PX) return null;
+  return { a, b, side, edge };
+}
+
 // `ppdOverride` replaces the scale's pixels-per-day (print fits a long chart onto one page width); on the hour scale it
 // is pixels per HOUR. `extra` is a list of dates the axis must also cover (marker dates). `time` holds the hour scale's
-// settings (see DEFAULT_TIME, plus `now` and `offDay(date)`).
+// settings (see DEFAULT_TIME, plus `now` and `offDay(date)`). `collapseGap` (Enhanced) cuts out a long empty stretch
+// between the schedule and today (see emptyStretch); the axis then has `gap: { x, w, a, b, side, edge }`.
 //
 // Every axis has x(date) -> px and its inverse time(px) -> ms, so drawing and dragging always agree.
-export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, extra = [], timeOpts = null) {
+export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, extra = [], timeOpts = null, collapseGap = false) {
   if (scale === "hour") return hourAxis(tasks, today, ppdOverride, extra, timeOpts ?? {});
-  const dates = [today, ...extra.filter(Boolean)];
+  const sched = extra.filter(Boolean).map(Number);
   for (const t of tasks) {
-    for (const d of [t.datePlannedStart, t.datePlannedEnd, t.dateActualStart, t.dateActualEnd]) if (d) dates.push(d);
+    for (const d of [t.datePlannedStart, t.datePlannedEnd, t.dateActualStart, t.dateActualEnd]) if (d) sched.push(+d);
   }
+  const dates = [+today, ...sched];
   const min = new Date(Math.min(...dates));
   const max = new Date(Math.max(...dates));
   const start = startOfUnit(addDays(min, -padding), scale);
   const end = nextUnit(startOfUnit(addDays(max, padding), scale), scale); // exclusive
   const ppd = ppdOverride > 0 ? ppdOverride : PPD[scale] ?? PPD.day;
-  const x = (d) => ((+d - +start) / DAY) * ppd;
+  const cut = collapseGap ? emptyStretch(sched, today, scale, padding, ppd) : null;
+  const k = ppd / DAY; // px per ms
+  const gx = cut ? (+cut.a - +start) * k : 0;
+  const gLen = cut ? +cut.b - +cut.a : 0;
+  const x = (d) => {
+    const t = +d;
+    if (!cut || t <= +cut.a) return (t - +start) * k;
+    if (t >= +cut.b) return gx + GAP_PX + (t - +cut.b) * k;
+    return gx + ((t - +cut.a) / gLen) * GAP_PX; // inside the cut: squeezed into the band
+  };
+  const time = (px) => {
+    if (!cut || px <= gx) return +start + px / k;
+    if (px >= gx + GAP_PX) return +cut.b + (px - gx - GAP_PX) / k;
+    return +cut.a + ((px - gx) / GAP_PX) * gLen;
+  };
+  // The drawn stretches of time; a header cell that runs into the cut is clipped to them.
+  const pieces = cut ? [[+start, +cut.a], [+cut.b, +end]] : [[+start, +end]];
+  const clip = (u, n, make) => {
+    const out = [];
+    for (const [pa, pb] of pieces) {
+      const a = Math.max(+u, pa);
+      const b = Math.min(+n, pb);
+      if (b > a) out.push({ from: x(a), to: x(b), ...make(), clipped: a !== +u || b !== +n });
+    }
+    return out;
+  };
 
   const bottom = [];
   for (let u = start; u < end; u = nextUnit(u, scale)) {
@@ -56,24 +111,48 @@ export function makeAxis(tasks, today, scale = "day", padding = 7, ppdOverride, 
     else if (scale === "month") label = fmtDate(u, "month");
     else label = fmtDate(u, "year");
     // Shorter labels to fall back on when a cell is too narrow (used by print, which squeezes the axis).
-    const alts = scale === "week" ? [fmtDate(u, "d")] : scale === "month" ? [fmtDate(u, "monthShort")] : [];
-    bottom.push({ from: x(u), to: x(n), label, alts, date: u });
+    const alts = scale === "week" ? [fmtDate(u, "d")] : scale === "month" ? [fmtDate(u, "monthShort")] : scale === "year" ? [fmtDate(u, "yearShort")] : [];
+    bottom.push(...clip(u, n, () => ({ label, alts, date: u })));
   }
 
   const top = [];
   if (scale === "day" || scale === "week") {
     for (let u = utc(start.getUTCFullYear(), start.getUTCMonth(), 1); u < end; u = utc(u.getUTCFullYear(), u.getUTCMonth() + 1, 1)) {
       const n = utc(u.getUTCFullYear(), u.getUTCMonth() + 1, 1);
-      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: fmtDate(u, "ym"), alts: [fmtDate(u, "ymShort"), fmtDate(u, "month")] });
+      top.push(...clip(u, n, () => ({ label: fmtDate(u, "ym"), alts: [fmtDate(u, "ymShort"), fmtDate(u, "month")] })));
     }
   } else if (scale === "month") {
     for (let u = utc(start.getUTCFullYear(), 0, 1); u < end; u = utc(u.getUTCFullYear() + 1, 0, 1)) {
       const n = utc(u.getUTCFullYear() + 1, 0, 1);
-      top.push({ from: Math.max(0, x(u)), to: Math.min(x(end), x(n)), label: fmtDate(u, "year"), alts: [fmtDate(u, "yearShort")] });
+      top.push(...clip(u, n, () => ({ label: fmtDate(u, "year"), alts: [fmtDate(u, "yearShort")] })));
     }
   }
-  const time = (px) => +start + (px / ppd) * DAY;
-  return { start, end, scale, ppd, width: x(end), x, time, bottom, top, todayX: x(today) + ppd / 2 };
+  const gap = cut ? { x: gx, w: GAP_PX, a: cut.a, b: cut.b, side: cut.side, edge: cut.edge } : null;
+  // spanDays: the days actually drawn at `ppd` (what "fit all" divides the room by, after the gap's fixed width).
+  const spanDays = (+end - +start - gLen) / DAY;
+  const inGap = (d) => !!cut && +d >= +cut.a && +d < +cut.b;
+  return { start, end, scale, ppd, width: x(end), x, time, bottom, top, gap, inGap, spanDays, todayX: x(today) + ppd / 2 };
+}
+
+// Enhanced: the words for a cut-out stretch (see makeAxis): `dur` how long from the schedule's edge to today, `head` the
+// word under it in the header, `body` the sentence down the band, `tip` which dates were left out.
+export function gapLabels(gap, today) {
+  const dur = spanText(gap.edge, today);
+  const after = gap.side === "after";
+  return {
+    dur,
+    head: tr(after ? "gap.headAfter" : "gap.headBefore"),
+    body: tr(after ? "gap.bodyAfter" : "gap.bodyBefore", { d: dur, date: fmtDate(gap.edge, "ymd") }),
+    tip: tr("gap.tip", { from: fmtDate(gap.a, "ymd"), to: fmtDate(new Date(+gap.b - DAY), "ymd") }),
+  };
+}
+
+// A vertical zigzag (the "cut here" mark) from y0 to y1 at x.
+export function zigzagPath(x, y0, y1, amp = 3, step = 8) {
+  let d = `M${x},${y0}`;
+  let side = 1;
+  for (let y = y0 + step / 2; y < y1; y += step / 2) { d += ` L${x + amp * side},${y}`; side = -side; }
+  return `${d} L${x},${y1}`;
 }
 
 // The first instant and the last end instant of a task's ranges.
@@ -277,7 +356,7 @@ export function weekendSpans(axis, opts) {
   const out = [];
   for (let d = axis.start; d < axis.end; d = new Date(+d + DAY)) {
     const dow = d.getUTCDay();
-    if (dow !== 0 && dow !== 6) continue;
+    if ((dow !== 0 && dow !== 6) || axis.inGap?.(d)) continue;
     const x = axis.x(d);
     const last = out[out.length - 1];
     if (last && Math.abs(last.x + last.w - x) < 1e-6) last.w += axis.ppd;
@@ -305,6 +384,7 @@ export function daySpans(axis, { saturday = true, sunday = true, holidays = null
   if (axis.scale !== "day" && axis.scale !== "week") return [];
   const out = [];
   for (let d = axis.start; d < axis.end; d = new Date(+d + DAY)) {
+    if (axis.inGap?.(d)) continue;
     const dow = d.getUTCDay();
     const hol = holidays?.get(d.toISOString().slice(0, 10));
     let kind = null;
@@ -370,6 +450,8 @@ export function headerShapes(axis, headH, pick) {
   const choose = pick ?? ((c, isTop) => {
     if (hour && isTop) return [c.label, ...c.alts].find((l) => fits(l, c.to - c.from)) ?? null;
     if (hour) return c.labelOK ? c.label : null;
+    // a cell cut short by a cut-out stretch takes the longest label that fits, or none
+    if (c.clipped) return [c.label, ...c.alts].find((l) => fits(l, c.to - c.from)) ?? null;
     return c.to - c.from >= (isTop ? 70 : 22) ? c.label : null;
   });
   const tier = headH / 2;

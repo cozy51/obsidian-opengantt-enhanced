@@ -1,5 +1,5 @@
 // Draws the whole Gantt chart (table + timeline) with plain DOM/SVG. No third-party chart library.
-import { makeAxis, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
 import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
@@ -234,7 +234,8 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
         else if (mode === "start") { ns = Math.min(snap(axis.time(axis.x(start0) + dx)), stop0 - minLen); ne = stop0; }
         else { ns = start0; ne = Math.max(snap(axis.time(axis.x(stop0) + dx, true)), start0 + minLen); }
       } else {
-        const days = Math.round(dx / axis.ppd);
+        // through the axis when part of it is cut out, so a drag across the cut counts the hidden days too
+        const days = axis.gap ? Math.round((axis.time(axis.x(start0) + dx) - start0) / DAY) : Math.round(dx / axis.ppd);
         if (mode === "move") { dS = days; dE = days; }
         else if (mode === "start") { dS = Math.min(days, spanDays); dE = 0; }
         else { dS = 0; dE = Math.max(days, -spanDays); }
@@ -373,7 +374,8 @@ export function drawChart(host, ctx) {
   host.__epqDispose?.();
   host.textContent = "";
 
-  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts), opts.time);
+  const axis = makeAxis(tasks, today, scale, opts.padding, ctx.ppd, markerDates(opts), opts.time, !!opts.collapseGap);
+  const gapText = axis.gap ? gapLabels(axis.gap, today) : null;
   const hour = axis.scale === "hour";
   // Enhanced: the name column and the information columns stay on the left while the timeline scrolls; the
   // information columns get a pane of their own (with its own scrollbar) so they never squeeze the timeline away.
@@ -485,6 +487,17 @@ export function drawChart(host, ctx) {
     if (t.anchor === "middle" || t.anchor === "end") attrs["text-anchor"] = t.anchor;
     svg("text", attrs, hs).textContent = t.text;
   }
+  // Enhanced: the cut-out empty stretch, with how long ago the schedule ended (or how long until it starts).
+  if (axis.gap) {
+    const g = axis.gap;
+    const hg = svg("g", { class: "epq-gap-head" }, hs);
+    svg("rect", { x: g.x, y: 0, width: g.w, height: HEAD_H, class: "epq-gap-band" }, hg);
+    svg("path", { d: zigzagPath(g.x + 2, 0, HEAD_H), class: "epq-gap-cut" }, hg);
+    svg("path", { d: zigzagPath(g.x + g.w - 2, 0, HEAD_H), class: "epq-gap-cut" }, hg);
+    svg("text", { x: g.x + g.w / 2, y: tier * 0.55, "text-anchor": "middle", class: "epq-htext epq-gap-dur" }, hg).textContent = gapText.dur;
+    svg("text", { x: g.x + g.w / 2, y: tier + tier * 0.55, "text-anchor": "middle", class: "epq-htext epq-gap-word" }, hg).textContent = gapText.head;
+    svg("title", {}, hg).textContent = `${gapText.body}\n${gapText.tip}`;
+  }
   svg("path", { d: `M${axis.todayX - 6},${HEAD_H} L${axis.todayX + 6},${HEAD_H} L${axis.todayX},${HEAD_H - 9} Z`, class: "epq-today-mark" }, hs);
   const markers = markerShapes(axis, opts);
   for (const m of markers) svg("path", { d: `M${m.x},${HEAD_H - 11} L${m.x + 5},${HEAD_H - 6} L${m.x},${HEAD_H - 1} L${m.x - 5},${HEAD_H - 6} Z`, class: "epq-marker-mark" }, hs);
@@ -587,6 +600,13 @@ export function drawChart(host, ctx) {
       svg("title", {}, g).textContent = `${fmtTimeRange(sm.from, sm.to)} (${tr("tm.hide")})`;
     }
   }
+  if (axis.gap) {
+    const g = axis.gap;
+    const bg = svg("g", { class: "epq-gap" }, bs);
+    svg("rect", { x: g.x, y: 0, width: g.w, height: bodyH, class: "epq-gap-band" }, bg);
+    svg("path", { d: zigzagPath(g.x + 2, 0, bodyH), class: "epq-gap-cut" }, bg);
+    svg("path", { d: zigzagPath(g.x + g.w - 2, 0, bodyH), class: "epq-gap-cut" }, bg);
+  }
   tasks.forEach((t, i) => {
     const y = i * ROW;
     if (ctx.selectedId === t.id) svg("rect", { x: 0, y, width: axis.width, height: ROW, class: "epq-rowsel" }, bs);
@@ -661,6 +681,19 @@ export function drawChart(host, ctx) {
       const room = Math.max(0, Math.floor((bodyH - 12) / 6.5));
       const text = m.label.length > room ? `${m.label.slice(0, Math.max(0, room - 1))}…` : m.label;
       if (room > 0) svg("text", { transform: `translate(${m.x + 3} 6) rotate(90)`, class: "epq-marker-text" }, bs).textContent = text;
+    }
+  }
+
+  // The sentence down the cut-out band, over the row lines (cut short when the chart is not tall enough).
+  if (axis.gap) {
+    const g = axis.gap;
+    const room = Math.max(0, Math.floor((bodyH - 16) / 12));
+    const chars = [...gapText.body];
+    const text = chars.length > room ? `${chars.slice(0, Math.max(0, room - 1)).join("")}…` : gapText.body;
+    if (room > 3) {
+      const el = svg("text", { transform: `translate(${g.x + g.w / 2 - 5} 10) rotate(90)`, class: "epq-gap-text" }, bs);
+      el.textContent = text;
+      svg("title", {}, el).textContent = `${gapText.body}\n${gapText.tip}`;
     }
   }
 

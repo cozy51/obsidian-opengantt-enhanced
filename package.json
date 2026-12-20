@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node esbuild.mjs",
-    "test": "node test/model.test.mjs && node test/timeline.test.mjs && node test/columns.test.mjs && node test/export.test.mjs && node test/segments.test.mjs && node test/features.test.mjs && node test/serialize.test.mjs && node test/arrange.test.mjs && node test/patch.test.mjs && node test/holidays.test.mjs && node test/i18n.test.mjs && node test/sample.test.mjs && node test/time.test.mjs && node test/free.test.mjs && node test/viewport.test.mjs",
+    "test": "node test/model.test.mjs && node test/timeline.test.mjs && node test/columns.test.mjs && node test/export.test.mjs && node test/segments.test.mjs && node test/features.test.mjs && node test/serialize.test.mjs && node test/arrange.test.mjs && node test/patch.test.mjs && node test/holidays.test.mjs && node test/i18n.test.mjs && node test/sample.test.mjs && node test/time.test.mjs && node test/free.test.mjs && node test/viewport.test.mjs && node test/gap.test.mjs",
     "build:app": "node build-app.mjs",
     "test:browser": "python3 test/browser/ui.test.py",
     "screenshots": "python3 scripts/screenshots.py",

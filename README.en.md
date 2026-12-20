@@ -13,6 +13,7 @@ editing directly on the chart, and Obsidian theme support**.
 ## Features
 
 - **Languages**: Auto (follows Obsidian) / 日本語 / English. All UI text is in `src/i18n.js`; YAML keys are never translated.
+- **Long empty stretches**: on an old chart (or one far in the future) the empty time between the schedule and today is cut down to a narrow band marked with zigzags, showing how long ago the schedule ended ("1 yr 8 mo since end"). Day to year scales; "Shorten long empty stretches" in the settings turns it off. Display only.
 - **Calendar**: weeks start on Monday; Saturday/Sunday colours; Japanese public holidays (incl. substitute and citizens' holidays) with names; company holidays (`2026-12-29..2027-01-03 Year end`, or yearly `12-29..01-03 Year end`). Display only: holidays never change date calculations.
 - **Editing on the chart**: drag a bar to move it, drag its left/right edge to change the start/end (snaps to days at every scale, shows the dates while dragging, saves once when you let go); double-click a bar for quick edit; double-click a name to rename (Enter/Esc); right-click for edit, duplicate, add above/below, add subtask, move up/down, indent/outdent, colour, delete; drag the ⠿ grip to reorder rows (subtasks move with their parent); Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y.
 - **Safe saving**: only the chart's own block is rewritten, keeping comments, key order, custom keys, other blocks and the rest of the note. The block is checked before writing; if it changed, nothing is written and the new YAML goes to the clipboard.
