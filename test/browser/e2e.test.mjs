@@ -77,6 +77,8 @@ async function open(opts = {}) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
+  // `opts.now` pins the page's clock (timers still run) for a test whose result depends on where today falls
+  if (opts.now) await page.clock.setFixedTime(new Date(opts.now));
   await page.route("http://oge.test/**", (r) => r.fulfill({ contentType: "text/html", body: html(opts) }));
   await page.goto("http://oge.test/");
   await page.waitForFunction(() => window.__ready === true);
@@ -137,8 +139,10 @@ await test("rename a task inline (double-click, Enter) keeps comments and other 
   await page.close();
 });
 
+// Today before Build's dates (12-16..12-24): otherwise its open actual draws a progress bar over the middle of the plan.
+const BEFORE_BUILD = "2026-12-12T09:00:00Z";
 await test("drag a bar moves both dates by whole days; undo/redo", async () => {
-  const page = await open();
+  const page = await open({ now: BEFORE_BUILD });
   const block = page.locator(".epq-gantt-block").first();
   const bar = block.locator('rect.is-draggable[data-task="r.1"]').first();
   const box = await bar.boundingBox();
@@ -225,7 +229,7 @@ await test("drag a row to reorder", async () => {
 });
 
 await test("quick edit (double-click bar) saves dates and progress", async () => {
-  const page = await open({ lang: "ja" });
+  const page = await open({ lang: "ja", now: BEFORE_BUILD });
   await page.locator(".epq-gantt-block").first().locator('rect.is-draggable[data-task="r.1"]').first().dblclick();
   await page.waitForSelector(".epq-gantt-popover.is-quick");
   const dates = page.locator(".is-quick input[type=date]");
