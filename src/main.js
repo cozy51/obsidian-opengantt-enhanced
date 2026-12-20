@@ -321,7 +321,7 @@ class GanttBlock extends MarkdownRenderChild {
 
   // The block options as drawn: the YAML's, with the hour scale settings worked out.
   drawOpts() {
-    return { ...this.opts, time: this.timeConfig() };
+    return { ...this.opts, time: this.timeConfig(), collapseGap: this.plugin.state.collapseGap !== false };
   }
 
   setTimeOption(patch) {
@@ -565,7 +565,7 @@ class GanttBlock extends MarkdownRenderChild {
       this.blockEl?.toggleClass("is-hour-scale", this.state.scale === "hour");
       let holidays = null;
       if (shade) {
-        const axis = makeAxis(this.visible, this.today, this.state.scale, this.opts.padding, this.state.ppd ?? undefined, (this.opts.markers ?? []).map((m) => m.date), opts.time);
+        const axis = makeAxis(this.visible, this.today, this.state.scale, this.opts.padding, this.state.ppd ?? undefined, (this.opts.markers ?? []).map((m) => m.date), opts.time, opts.collapseGap);
         holidays = holidayMap(axis.start, axis.end, { japan: !!st.japaneseHolidays, company: this.plugin.companyHolidays() });
       }
       this.holidayMap = holidays;
@@ -1486,10 +1486,18 @@ class GanttBlock extends MarkdownRenderChild {
     }
     let chosen = "year";
     let ppd = null;
+    const gap = this.plugin.state.collapseGap !== false;
+    // Pixels per day that make the scale fill the room. A cut-out empty stretch keeps its fixed width and the rest of
+    // the room goes to the drawn days; but whether there is a cut depends on the zoom, so check it at the zoom found.
+    const fill = (scale, at) => {
+      const axis = makeAxis(this.visible, this.today, scale, this.opts.padding, at, marks, undefined, gap);
+      return axis.gap ? Math.max(60, avail - axis.gap.w) / axis.spanDays : avail / axis.spanDays;
+    };
     for (const scale of SCALES.filter((x) => x !== "hour")) {
-      const axis = makeAxis(this.visible, this.today, scale, this.opts.padding, undefined, marks);
-      const days = (axis.end - axis.start) / DAY;
-      if (days * PPD[scale] <= avail || scale === "year") { chosen = scale; ppd = avail / days; break; }
+      let want = fill(scale, undefined);
+      const again = fill(scale, want);
+      if (Math.abs(again - want) > 1e-9) want = Math.min(want, again);
+      if (want >= PPD[scale] || scale === "year") { chosen = scale; ppd = want; break; }
     }
     this.state.scale = chosen;
     this.state.ppd = ppd;

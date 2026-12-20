@@ -1169,6 +1169,30 @@ await test("columns: hide one from its header, hide or show the whole table from
   await page.close();
 });
 
+await test("an old chart cuts the empty time up to today down to a band that says how long ago it ended", async () => {
+  const past = ["```gantt", process.env.GAP_SCALE ? `scale: ${process.env.GAP_SCALE}` : "scale: month", "rows:",
+    "  - label: Milestones", "    children:",
+    "      - label: Kick-off", "        plan: [2025-01-06]",
+    "      - label: Done", "        plan: [2025-03-28]",
+    "  - label: Build", "    plan: [2025-01-14, 2025-03-14]", "    fact: [2025-01-14, 2025-03-21]",
+    "```"].join("\n");
+  const page = await open({ lang: "ja", note: past });
+  const gap = page.locator(".epq-gap-head");
+  assert.equal(await gap.count(), 1);
+  const words = await gap.locator("text").allTextContents();
+  assert.ok(/年|か月/.test(words[0]) && words[1] === "経過", words.join(" | "));
+  assert.match(await page.locator(".epq-gap-text").textContent(), /最後の予定（2025\/3\/28）から .+ 経過/);
+  // today stays on the axis, right of the band
+  const geo = await page.evaluate(() => { const a = document.querySelector(".epq-gantt-host, .epq-gantt").__epqAxis ?? [...document.querySelectorAll("*")].find((e) => e.__epqAxis).__epqAxis; return { g: a.gap.x + a.gap.w, today: a.todayX, w: a.width }; });
+  assert.ok(geo.today > geo.g && geo.today < geo.w);
+  if (process.env.SHOT_GAP) await page.screenshot({ path: process.env.SHOT_GAP, fullPage: true });
+  await page.close();
+  // turned off in the settings: the whole stretch is drawn
+  const off = await open({ lang: "ja", note: past, data: { collapseGap: false } });
+  assert.equal(await off.locator(".epq-gap-head").count(), 0);
+  await off.close();
+});
+
 await browser.close();
 if (errors.length) { console.error("page errors:\n  " + [...new Set(errors)].join("\n  ")); process.exitCode = 1; }
 console.log(`e2e: ${passed} passed${process.exitCode ? ", with failures" : ""}`);

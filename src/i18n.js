@@ -140,6 +140,11 @@ const en = {
   "tip.planDur": "Planned time", "tip.actualDur": "Actual time", "tip.working": "{e} elapsed, {w} working",
   "tip.startDiff": "Start", "tip.endDiff": "End", "tip.durDiff": "Duration", "tip.later": "{d} later", "tip.earlier": "{d} earlier", "tip.longer": "{d} longer", "tip.shorter": "{d} shorter", "tip.same": "as planned", "tip.vsPlan": "Against plan",
   "tip.nowWord": "now", "tip.squeezed": "Partly in hidden non-working hours",
+  // Enhanced: a long empty stretch cut out of the time axis
+  "gap.y": "{n} yr", "gap.mo": "{n} mo", "gap.d": "{n} d", "gap.sep": " ",
+  "gap.headAfter": "since end", "gap.headBefore": "to start",
+  "gap.bodyAfter": "{d} since the last date ({date})", "gap.bodyBefore": "{d} until the first date ({date})",
+  "gap.tip": "{from} – {to} is not shown (nothing scheduled)",
   "tip.hideCol": "Hide the {label} column", "tip.tbl.hide": "Hide the table columns (names only)", "tip.tbl.show": "Show the table columns", "tip.tbl.choose": "Choose the columns to show",
   "tm.title": "Hour scale", "tm.step": "Ticks", "tm.snap": "Snap", "tm.nonWorking": "Non-working hours", "tm.normal": "Normal", "tm.shade": "Shaded", "tm.hide": "Hidden (compressed)",
   "tm.work": "Working hours", "tm.break": "Lunch break", "tm.showBreaks": "Show lunch break", "tm.hideOffDays": "Hide days off when compressed", "tm.defaults": "Use defaults", "tm.min": "{n} min", "tm.note": "Saved for this chart only. Hiding time never changes the dates.",
@@ -320,6 +325,11 @@ const ja = {
   "tip.planDur": "予定作業時間", "tip.actualDur": "実績作業時間", "tip.working": "経過 {e}・稼働 {w}",
   "tip.startDiff": "開始", "tip.endDiff": "終了", "tip.durDiff": "作業時間", "tip.later": "{d}遅れ", "tip.earlier": "{d}早い", "tip.longer": "{d}長い", "tip.shorter": "{d}短い", "tip.same": "予定通り", "tip.vsPlan": "予定との差",
   "tip.nowWord": "現在", "tip.squeezed": "非表示の非稼働時間を含みます",
+  // Enhanced: 時間軸から省略した長い空白期間
+  "gap.y": "{n}年", "gap.mo": "{n}か月", "gap.d": "{n}日", "gap.sep": "",
+  "gap.headAfter": "経過", "gap.headBefore": "開始まで",
+  "gap.bodyAfter": "最後の予定（{date}）から {d} 経過", "gap.bodyBefore": "最初の予定（{date}）まで あと {d}",
+  "gap.tip": "{from} – {to} は予定がないため省略しています",
   "tip.hideCol": "「{label}」列を非表示", "tip.tbl.hide": "表の列をすべて隠す（タスク名だけにする）", "tip.tbl.show": "表の列を表示", "tip.tbl.choose": "表示する列を選ぶ",
   "tm.title": "時間表示の設定", "tm.step": "目盛り間隔", "tm.snap": "スナップ", "tm.nonWorking": "非稼働時間", "tm.normal": "通常表示", "tm.shade": "背景色で区別", "tm.hide": "非表示（圧縮）",
   "tm.work": "稼働時間", "tm.break": "昼休み", "tm.showBreaks": "昼休みを表示", "tm.hideOffDays": "圧縮時に休日を詰める", "tm.defaults": "既定に戻す", "tm.min": "{n}分", "tm.note": "このチャートだけに保存されます。表示を詰めても日時は変わりません。",
@@ -465,4 +475,20 @@ export function fmtTimeRange(start, stop, { openWord = null } = {}) {
   const endClock = midnight ? "24:00" : fmtClock(stop);
   const sameDay = endDay.toISOString().slice(0, 10) === a.toISOString().slice(0, 10);
   return `${fmtDateTime(a)} – ${sameDay ? endClock : `${fmtDate(endDay, "mdw")} ${endClock}`}`;
+}
+
+// Enhanced: a calendar length between two dates, "1年9か月" / "1 yr 9 mo"; under a month, in days.
+export function spanText(from, to) {
+  let a = new Date(+from);
+  let b = new Date(+to);
+  if (b < a) [a, b] = [b, a];
+  let months = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth());
+  if (b.getUTCDate() < a.getUTCDate()) months -= 1;
+  if (months < 1) return t("gap.d", { n: Math.round((+b - +a) / 86400000) });
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const parts = [];
+  if (y) parts.push(t("gap.y", { n: y }));
+  if (m) parts.push(t("gap.mo", { n: m }));
+  return parts.join(t("gap.sep"));
 }

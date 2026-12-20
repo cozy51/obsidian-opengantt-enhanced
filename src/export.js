@@ -3,7 +3,7 @@
 //
 // The whole chart is laid out here (no scrolling, no viewport), using the same axis and bar geometry as the
 // live chart (see timeline.js), so what you print is what you see.
-import { makeAxis, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths } from "./columns.js";
 import { nameColors } from "./tree-colors.js";
 import { t as tr, fmtDate, scaleName } from "./i18n.js";
@@ -77,17 +77,25 @@ export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode
   });
   const tableTotal = x; // name + detail columns
 
-  let axis = makeAxis(tasks, today, scale, opts.padding, undefined, markerDates(opts), opts.time);
+  let axis = makeAxis(tasks, today, scale, opts.padding, undefined, markerDates(opts), opts.time, !!opts.collapseGap);
   if (fit) {
     const target = Math.max(fit.minTimeline ?? 360, fit.width - tableTotal);
     if (axis.scale === "hour") {
       // the hour scale's override is pixels per hour; the axis (and its labels) are laid out again at that size
       const pph = Math.min(axis.pph, (axis.pph * target) / Math.max(1, axis.width));
-      if (pph < axis.pph - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, pph, markerDates(opts), opts.time);
+      if (pph < axis.pph - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, pph, markerDates(opts), opts.time, !!opts.collapseGap);
     } else {
-      const span = (+axis.end - +axis.start) / DAY;
-      const ppd = Math.min(axis.ppd, target / span);
-      if (ppd < axis.ppd - 1e-9) axis = makeAxis(tasks, today, scale, opts.padding, ppd, markerDates(opts), opts.time);
+      // a cut-out empty stretch keeps its fixed width (and if the squeeze makes it too short to cut, it is drawn again)
+      const span = axis.spanDays;
+      let ppd = Math.min(axis.ppd, (axis.gap ? Math.max(60, target - axis.gap.w) : target) / span);
+      if (ppd < axis.ppd - 1e-9) {
+        const had = !!axis.gap;
+        axis = makeAxis(tasks, today, scale, opts.padding, ppd, markerDates(opts), opts.time, !!opts.collapseGap);
+        if (had && !axis.gap) {
+          ppd = Math.min(ppd, target / axis.spanDays);
+          axis = makeAxis(tasks, today, scale, opts.padding, ppd, markerDates(opts), opts.time, !!opts.collapseGap);
+        }
+      }
     }
   }
   const bars = bodyBars(tasks, axis, mode, opts, today, { rowH, barTop });
@@ -221,13 +229,15 @@ export function renderSvg(model, o = {}) {
   // Bottom tier: every cell shares one label style (or none) so the row never looks patchy.
   let bv = -1;
   for (let v = 0; v <= 2 && bv < 0; v++) {
-    if (axis.bottom.length && axis.bottom.every((c) => { const t = variant(c, v); return t && measure(t, hfont, false) <= c.to - c.from - 3; })) bv = v;
+    // (a cell cut short by a cut-out stretch doesn't count: it just goes without a label when it is too narrow)
+    const whole = axis.bottom.filter((c) => !c.clipped);
+    if (whole.length && whole.every((c) => { const t = variant(c, v); return t && measure(t, hfont, false) <= c.to - c.from - 3; })) bv = v;
   }
   // Top tier: cells differ in width (partial months at the ends), so each takes the longest label that fits.
   const hour = axis.scale === "hour";
   const hdr = headerShapes(axis, headH, (c, isTop) => {
     if (!isTop && hour) return c.labelOK && measure(c.label, hfont, false) <= 60 ? c.label : null; // the axis spaced these
-    if (!isTop) return bv >= 0 ? variant(c, bv) : null;
+    if (!isTop) { const t = bv >= 0 ? variant(c, bv) : null; return t && (!c.clipped || measure(t, hfont, false) <= c.to - c.from - 3) ? t : null; }
     for (let v = 0; v <= 2; v++) {
       const t = variant(c, v);
       if (t && measure(t, hfont, true) <= c.to - c.from - 12) return t;
@@ -243,6 +253,14 @@ export function renderSvg(model, o = {}) {
   }
   for (const t of hdr.texts) {
     out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" || t.anchor === "end" ? ` text-anchor="${t.anchor}"` : ""}${t.top ? ' font-weight="600"' : ""} fill="${T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
+  }
+  const gapText = axis.gap ? gapLabels(axis.gap, model.today) : null;
+  if (axis.gap) {
+    const g = axis.gap;
+    out.push(`<rect x="${n(g.x)}" y="0" width="${n(g.w)}" height="${headH}" fill="${T.headBg}"/>`);
+    for (const gx of [g.x + 2, g.x + g.w - 2]) out.push(`<path d="${zigzagPath(n(gx), 0, headH)}" fill="none" stroke="${T.muted}" stroke-opacity=".6"/>`);
+    out.push(`<text x="${n(g.x + g.w / 2)}" y="${n(hdr.tier * 0.55)}" dy=".35em" text-anchor="middle" font-weight="700" fill="${T.today}" font-size="${px - 1}">${esc(fitText(gapText.dur, g.w - 8, px - 1, true, measure))}</text>`);
+    out.push(`<text x="${n(g.x + g.w / 2)}" y="${n(hdr.tier * 1.55)}" dy=".35em" text-anchor="middle" fill="${T.muted}" font-size="${px - 2}">${esc(fitText(gapText.head, g.w - 8, px - 2, false, measure))}</text>`);
   }
   out.push(`<path d="M${n(axis.todayX - 6)},${headH} L${n(axis.todayX + 6)},${headH} L${n(axis.todayX)},${headH - 9} Z" fill="${T.today}"/>`);
   out.push(`</g>`);
@@ -260,6 +278,13 @@ export function renderSvg(model, o = {}) {
     for (const d of axis.top) if (d.from > 0) out.push(line(d.from, 0, d.from, bodyH, ' stroke-width="1.5"'));
     for (const sm of axis.seams) out.push(`<line x1="${n(sm.x)}" y1="0" x2="${n(sm.x)}" y2="${n(bodyH)}" stroke="${T.accent}" stroke-opacity=".55" stroke-dasharray="3 3"/>`);
   } else for (const gx of grid) out.push(line(gx, 0, gx, bodyH, dim));
+  if (axis.gap) {
+    const g = axis.gap;
+    out.push(`<rect x="${n(g.x)}" y="0" width="${n(g.w)}" height="${n(bodyH)}" fill="${T.bg}"/>`);
+    out.push(`<rect x="${n(g.x)}" y="0" width="${n(g.w)}" height="${n(bodyH)}" fill="${T.fg}" fill-opacity="0.045"/>`);
+    for (const gx of [g.x + 2, g.x + g.w - 2]) out.push(`<path d="${zigzagPath(n(gx), 0, bodyH)}" fill="none" stroke="${T.muted}" stroke-opacity=".6"/>`);
+    if (bodyH > 60) out.push(`<text transform="translate(${n(g.x + g.w / 2 - 4)} 8) rotate(90)" fill="${T.muted}" font-size="${px - 2}">${esc(fitText(gapText.body, bodyH - 16, px - 2, false, measure))}</text>`);
+  }
   out.push(`</g>`);
   for (let i = 1; i <= rows; i++) out.push(line(0, i * rowH, model.width, i * rowH, dim));
 

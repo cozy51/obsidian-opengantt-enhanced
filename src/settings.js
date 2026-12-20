@@ -68,6 +68,8 @@ export const DEFAULT_SETTINGS = {
   dragPan: true,
   keepScroll: true,
   pinNames: true,
+  // Enhanced: cut a long empty stretch between the schedule and today out of the time axis
+  collapseGap: true,
 };
 
 export const TIME_STEP_CHOICES = [5, 10, 15, 30, 60];
@@ -105,6 +107,7 @@ const L = {
     barHeight: "Bar height (px)", barRadius: "Bar corner radius (px)",
     css: "Custom CSS", cssDesc: "Applied after the preset. CSS snippets in Obsidian work too; see README for the variables.",
     calendar: "Calendar", shade: "Shade holidays", shadeDesc: "Colour Saturdays, Sundays, public and company holidays (day and week scales). Only the shading changes; dates are not affected.",
+    collapseGap: "Shorten long empty stretches", collapseGapDesc: "On an old chart (or one far in the future), the empty time between the schedule and today is cut down to a narrow band that says how long ago the schedule ended. Day to year scales; dates are not affected.",
     sat: "Saturday", sun: "Sunday", jp: "Japanese public holidays", names: "Show holiday names", company: "Company holidays",
     companyDesc: "One per line: 2026-12-29, 2026-12-29..2027-01-03 Year-end, or 12-29..01-03 Year-end (every year).",
     hours: "Hour scale", hoursDesc: "Defaults for the hour scale. A chart can override them (timeStep, snap, workingHours in its YAML, or the clock button on its toolbar).",
@@ -141,6 +144,7 @@ const L = {
     barHeight: "バーの高さ（px）", barRadius: "バーの角丸（px）",
     css: "カスタムCSS", cssDesc: "プリセットの後に適用されます。ObsidianのCSSスニペットも使えます（変数はREADMEを参照）。",
     calendar: "カレンダー", shade: "休日を色分け表示", shadeDesc: "土曜・日曜・祝日・会社休日を色分けします（日・週表示）。表示の色だけが変わり、日付計算には影響しません。",
+    collapseGap: "長い空白期間を省略", collapseGapDesc: "古いチャート（または遠い先のチャート）では、予定と今日の間の何もない期間を細い帯に縮め、予定が終わってからどれくらい経ったかを表示します。日〜年表示が対象で、日付は変わりません。",
     sat: "土曜日", sun: "日曜日", jp: "日本の祝日", names: "祝日名を表示", company: "会社休日",
     companyDesc: "1行に1件：2026-12-29、2026-12-29..2027-01-03 年末年始、または 12-29..01-03 年末年始（毎年）。",
     hours: "時間表示", hoursDesc: "時間表示の初期値です。チャートごとに YAML（timeStep・snap・workingHours）またはツールバーの時計ボタンで変更できます。",
@@ -286,6 +290,7 @@ export class GanttSettingTab extends PluginSettingTab {
 
     // ---- calendar ----
     new Setting(el).setName(s("calendar")).setHeading();
+    new Setting(el).setName(s("collapseGap")).setDesc(s("collapseGapDesc")).addToggle((tg) => tg.setValue(st.collapseGap !== false).onChange((v) => save({ collapseGap: v })));
     new Setting(el).setName(s("shade")).setDesc(s("shadeDesc")).addToggle((tg) => tg.setValue(!!st.shadeDays).onChange((v) => save({ shadeDays: v })));
     new Setting(el).setName(s("sat")).addToggle((tg) => tg.setValue(!!st.saturday).onChange((v) => save({ saturday: v })));
     new Setting(el).setName(s("sun")).addToggle((tg) => tg.setValue(!!st.sunday).onChange((v) => save({ sunday: v })));
