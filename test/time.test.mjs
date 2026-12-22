@@ -188,10 +188,23 @@ for (const nonWorking of ["normal", "shade", "hide"]) {
   for (const x of hdr.texts.filter((x) => !x.top)) {
     const at = x.anchor === "middle" ? x.x : x.anchor === "start" ? x.x - 2 : x.x + 2;
     if (x.anchor !== "start") assert.ok(hdr.lines.some((l) => l.x1 === at && l.y1 > x.y + 6 && l.y2 === 56), `tick under ${x.text}`);
-    assert.ok(axis.bottom.some((c) => c.from === at && c.label === x.text));
+    assert.ok([...axis.bottom, axis.endCell].some((c) => c.from === at && c.label === x.text));
     if (x.anchor === "middle") assert.ok(x.x - x.text.length * 3.6 >= 0 && x.x + x.text.length * 3.6 <= axis.width);
   }
   assert.ok(!hdr.lines.some((l) => l.y1 === 0 && l.y2 > 28), "day lines stop at the middle");
+}
+// the end of the axis is labelled, and nothing crowds it
+{
+  const day = (a, b, cfg) => makeAxis(buildTasks([{ label: "d", plan: [`2027-01-13 ${a}`, `2027-01-13 ${b}`] }], today, null, [], 0, now), today, "hour", 7, undefined, [], { nonWorking: "hide", now, ...cfg });
+  const labels = (axis) => headerShapes(axis, 56).texts.filter((x) => !x.top).sort((p, q) => p.x - q.x);
+  const pm = labels(day("13:00", "19:00", { work: { start: 780, end: 1140 }, breaks: [] }));
+  assert.deepEqual(pm.map((x) => x.text), ["13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"]);
+  assert.equal(pm.at(-1).anchor, "end");
+  // an end off the hour replaces the label right before it
+  assert.deepEqual(labels(day("13:00", "18:30", { work: { start: 780, end: 1110 }, breaks: [] })).slice(-2).map((x) => x.text), ["17:00", "18:30"]);
+  assert.equal(labels(day("13:00", "19:00", { nonWorking: "shade" })).at(-1).text, "24:00");
+  // too short for two labels: the start stays
+  assert.deepEqual(labels(day("13:00", "14:00", { work: { start: 780, end: 840 }, breaks: [] })).map((x) => x.text), ["13:00"]);
 }
 // tick interval
 for (const step of [5, 10, 15, 30, 60]) {

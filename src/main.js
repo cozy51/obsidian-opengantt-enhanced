@@ -20,6 +20,7 @@ import { holidayMap, parseCompanyHolidays } from "./holidays.js";
 import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
 import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
 import { sampleYaml, blankYaml, dayScheduleYaml, daysScheduleYaml, meetingYaml, FREE_CHOICES, fence, blockForCursor } from "./sample.js";
+import { guardSideClicks } from "./guard.js";
 import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting, TIME_STEP_CHOICES, SNAP_CHOICES } from "./settings.js";
 
 const SCALES = ["hour", "day", "week", "month", "year"];
@@ -2119,6 +2120,13 @@ export default class EpqGanttPlugin extends Plugin {
     }
 
     this.addCommands();
+
+    // Clicking beside a chart must not open its code; every window (pop-outs too) has its own document.
+    const docs = new Set();
+    const guard = (doc) => { if (doc && !docs.has(doc)) { docs.add(doc); guardSideClicks(this, doc, this.blocks); } };
+    guard(document);
+    this.registerEvent(this.app.workspace.on("window-open", (win) => guard(win.doc)));
+    this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves?.((leaf) => guard(leaf.view?.containerEl?.ownerDocument)));
 
     // Follow Obsidian: theme switches (light/dark, Minimal settings) and file renames.
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshAll()));

@@ -572,7 +572,7 @@ await test("hour scale: add task, full screen, fit all, export and print", async
 });
 
 await test("hour settings: switching hidden/shaded/normal keeps the same time in view; reload too", async () => {
-  const page = await open({ lang: "ja", note: HNOTE, data: { nonWorking: "hide" } });
+  const page = await open({ lang: "ja", note: HNOTE, data: { nonWorking: "hide" }, now: "2026-12-21T09:00:00" }); // the chart opens at today
   const leftTime = () => page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.leftTime());
   const firstBarVisible = () => page.evaluate(() => {
     const b = [...window.__plugin.blocks][0].lastDraw;
@@ -1195,6 +1195,46 @@ await test("an old chart cuts the empty time up to today down to a band that say
   const off = await open({ lang: "ja", note: past, data: { collapseGap: false } });
   assert.equal(await off.locator(".epq-gap-head").count(), 0);
   await off.close();
+});
+
+await test("Live Preview: clicking the empty space beside a chart doesn't reach the editor", async () => {
+  const page = await open();
+  // the editor's elements around the chart, as Live Preview nests them
+  await page.evaluate(() => {
+    const mk = (cls, parent) => { const d = document.createElement("div"); d.className = cls; parent.append(d); return d; };
+    const root = document.getElementById("note");
+    const chart = root.firstElementChild;
+    const scroller = mk("cm-scroller", mk("cm-editor", root));
+    const content = mk("cm-content", scroller);
+    content.style.cssText = "width:700px;margin:0 auto";
+    mk("cm-line", content).textContent = "Before";
+    const embed = mk("cm-embed-block", content);
+    embed.style.width = "600px";
+    embed.append(chart);
+    mk("cm-line", content).textContent = "After";
+    window.__hits = [];
+    for (const type of ["mousedown", "click", "contextmenu"]) scroller.addEventListener(type, (e) => window.__hits.push(`${type}:${e.target.className}`));
+  });
+  await settle(page);
+  const hits = async (x, y, button = "left") => { await page.evaluate(() => { window.__hits = []; }); await page.mouse.click(x, y, { button }); return page.evaluate(() => window.__hits); };
+  const r = await page.locator(".cm-embed-block").boundingBox();
+  const mid = r.y + r.height / 2;
+  assert.deepEqual(await hits(r.x + r.width + 40, mid), [], "inside the text width");
+  assert.deepEqual(await hits(r.x + r.width + 200, mid), [], "right margin");
+  assert.deepEqual(await hits(r.x - 60, mid), [], "left margin");
+  assert.deepEqual(await hits(r.x + r.width + 40, mid, "right"), [], "right button");
+  const line = await page.locator(".cm-line").first().boundingBox();
+  const ly = line.y + line.height / 2;
+  assert.ok(r.y - (line.y + line.height) > 4, "the chart's margin leaves a gap");
+  assert.deepEqual(await hits(r.x + 30, r.y - 3), [], "the gap above the chart");
+  // level with the text, and on the chart itself: untouched
+  assert.ok((await hits(r.x + r.width + 200, ly)).includes("mousedown:cm-scroller"));
+  assert.ok((await hits(r.x + 30, ly)).includes("mousedown:cm-line"));
+  assert.ok((await hits(r.x + 60, mid)).some((h) => h.startsWith("mousedown:")));
+  // the listeners go with the plugin
+  await page.evaluate(() => window.__plugin.unload());
+  assert.ok((await hits(r.x + r.width + 200, mid)).includes("mousedown:cm-scroller"));
+  await page.close();
 });
 
 await browser.close();
