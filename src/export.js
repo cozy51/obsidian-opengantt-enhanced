@@ -14,12 +14,12 @@ export const PAD = 8;
 export const THEMES = {
   dark: {
     bg: "#1d2021", fg: "#fbf1c7", muted: "#d5c4a1", line: "#7c6f64", lineAlpha: 0.5, headBg: "#504945",
-    plan: "#7fc4e8", actual: "#b8e04a", today: "#ff5544", accent: "#fabd2f",
+    plan: "#7fc4e8", actual: "#b8e04a", today: "#ff5544", accent: "#fabd2f", edge: { start: "#8ab4ff", end: "#ff8a80" },
     status: { idle: "#d5c4a1", progress: "#fabd2f", overdue: "#ff6b5a", done: "#b8e04a", late: "#ffa040" },
   },
   light: {
     bg: "#ffffff", fg: "#282828", muted: "#504945", line: "#a89984", lineAlpha: 0.65, headBg: "#ebdbb2",
-    plan: "#5aa6d6", actual: "#5f8a0e", today: "#cc241d", accent: "#b57614",
+    plan: "#5aa6d6", actual: "#5f8a0e", today: "#cc241d", accent: "#b57614", edge: { start: "#1d4ed8", end: "#c81e1e" },
     status: { idle: "#504945", progress: "#b57614", overdue: "#cc241d", done: "#5f7a0a", late: "#af3a03" },
   },
 };
@@ -252,7 +252,7 @@ export function renderSvg(model, o = {}) {
     out.push(tick ?? line(l.x1, l.y1, l.x2, l.y2, l.minor ? dim : l.day ? ' stroke-width="1.5"' : ""));
   }
   for (const t of hdr.texts) {
-    out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" || t.anchor === "end" ? ` text-anchor="${t.anchor}"` : ""}${t.top ? ' font-weight="600"' : ""} fill="${T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
+    out.push(`<text x="${n(t.x)}" y="${n(t.y)}" dy=".35em"${t.anchor === "middle" || t.anchor === "end" ? ` text-anchor="${t.anchor}"` : ""}${t.top || t.edge ? ' font-weight="600"' : ""} fill="${T.edge[t.edge] ?? T.fg}" font-size="${px - 1}">${esc(t.text)}</text>`);
   }
   const gapText = axis.gap ? gapLabels(axis.gap, model.today) : null;
   if (axis.gap) {

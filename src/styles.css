@@ -510,6 +510,9 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
   --oge-company-bg: color-mix(in srgb, #a855f7 10%, transparent);
   --oge-sat-fg: #4f8ef7;
   --oge-sun-fg: #ef5350;
+  /* the first and last times of the hour scale; mixed with the text colour to stay readable on light and dark */
+  --oge-start-fg: color-mix(in srgb, #2563eb 75%, var(--og-fg));
+  --oge-end-fg: color-mix(in srgb, #dc2626 75%, var(--og-fg));
   --oge-selected-bg: color-mix(in srgb, var(--og-accent) 16%, transparent);
   --oge-drop-color: var(--og-accent);
   --oge-off-bg: color-mix(in srgb, var(--og-fg, #888) 7%, transparent);
@@ -527,6 +530,8 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
 .epq-day-sunday { fill: var(--oge-sun-bg); }
 .epq-day-holiday { fill: var(--oge-holiday-bg); }
 .epq-day-company { fill: var(--oge-company-bg); }
+.epq-htext.is-start { fill: var(--oge-start-fg); font-weight: 600; }
+.epq-htext.is-end { fill: var(--oge-end-fg); font-weight: 600; }
 .epq-hdaytext.is-saturday .epq-htext { fill: var(--oge-sat-fg); }
 .epq-hdaytext.is-sunday .epq-htext, .epq-hdaytext.is-holiday .epq-htext { fill: var(--oge-sun-fg); }
 .epq-hdaytext.is-company .epq-htext { fill: color-mix(in srgb, var(--oge-sun-fg) 60%, var(--og-fg)); }
