@@ -483,7 +483,7 @@ export function drawChart(host, ctx) {
         continue;
       }
     }
-    const attrs = { x: t.x, y: t.y, class: t.top ? "epq-htext epq-htop" : "epq-htext" };
+    const attrs = { x: t.x, y: t.y, class: `epq-htext${t.top ? " epq-htop" : ""}${t.edge ? ` is-${t.edge}` : ""}` };
     if (t.anchor === "middle" || t.anchor === "end") attrs["text-anchor"] = t.anchor;
     svg("text", attrs, hs).textContent = t.text;
   }

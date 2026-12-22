@@ -200,6 +200,7 @@ for (const nonWorking of ["normal", "shade", "hide"]) {
   const pm = labels(day("13:00", "19:00", { work: { start: 780, end: 1140 }, breaks: [] }));
   assert.deepEqual(pm.map((x) => x.text), ["13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"]);
   assert.equal(pm.at(-1).anchor, "end");
+  assert.deepEqual(pm.map((x) => x.edge ?? ""), ["start", "", "", "", "", "", "end"], "only the two ends are coloured");
   // an end off the hour replaces the label right before it
   assert.deepEqual(labels(day("13:00", "18:30", { work: { start: 780, end: 1110 }, breaks: [] })).slice(-2).map((x) => x.text), ["17:00", "18:30"]);
   assert.equal(labels(day("13:00", "19:00", { nonWorking: "shade" })).at(-1).text, "24:00");
@@ -282,6 +283,7 @@ for (const density of ["screen", "print"]) {
   assert.equal(model.axis.scale, "hour");
   if (density === "print") assert.ok(model.width <= 1000 + 1, "print fits the page width");
   const svg = density === "print" ? buildPrintPages(model, { orientation: "landscape", uid: "t" }).join("") : buildImageSvg(model, { theme: "light", uid: "t" }).svg;
+  assert.ok(svg.includes('fill="#1d4ed8"') && svg.includes('fill="#c81e1e"'), `${density}: start and end times coloured`);
   assert.ok(svg.startsWith("<svg") && svg.includes("8:00") && svg.includes("stroke-dasharray"), density);
 }
 const csv = buildCsv(flat, cols.filter((c) => ["planStart", "planDays"].includes(c.id)), today, now);

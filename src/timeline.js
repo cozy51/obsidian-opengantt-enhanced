@@ -449,6 +449,7 @@ export function barsFor(t, axis, mode, opts, today) {
 // Both draw from these lists, so a printed chart can never disagree with the on-screen one.
 
 // Two-tier time header: lines and labels, in header-local coordinates.
+// On the hour scale the chart's first and last times carry `edge` ("start" / "end"), drawn in their own colours.
 // `pick(cell, isTop)` chooses the label for a cell (or null for none). The default keeps a cell's full label
 // only if the cell is wide enough (70px top, 22px bottom), which is what the on-screen chart uses. Print passes
 // its own picker that measures text and falls back to the shorter `alts` labels.
@@ -479,7 +480,7 @@ export function headerShapes(axis, headH, pick) {
   const first = axis.bottom[0];
   if (hour && first?.labelOK) lines.push({ x1: first.from, x2: first.from, y1: tier + tier * 0.66, y2: headH, tick: true });
   const endLabel = axis.endCell && choose(axis.endCell, false);
-  if (endLabel) texts.push({ x: axis.width - 2, y: tier + tier * 0.34, text: endLabel, anchor: "end", top: false });
+  if (endLabel) texts.push({ x: axis.width - 2, y: tier + tier * 0.34, text: endLabel, anchor: "end", top: false, edge: "end" });
   for (const b of axis.bottom) {
     const y1 = hour ? tier + tier * (b.minor ? 0.82 : 0.66) : b.minor ? tier + tier * 0.55 : tier;
     lines.push({ x1: b.to, x2: b.to, y1, y2: headH, minor: !!b.minor, tick: hour, day: hour && dayEnds.has(Math.round(b.to * 100)) });
@@ -488,7 +489,7 @@ export function headerShapes(axis, headH, pick) {
       // centred on the tick; at the chart's two ends, kept inside so it isn't cut in half
       const half = String(label).length * 3.6;
       const anchor = b.from - half < 0 ? "start" : b.from + half > axis.width ? "end" : "middle";
-      texts.push({ x: anchor === "start" ? b.from + 2 : anchor === "end" ? b.from - 2 : b.from, y: tier + tier * 0.34, text: label, anchor, top: false });
+      texts.push({ x: anchor === "start" ? b.from + 2 : anchor === "end" ? b.from - 2 : b.from, y: tier + tier * 0.34, text: label, anchor, top: false, ...(b === first ? { edge: "start" } : {}) });
     } else if (label) texts.push(b.anchor === "start"
       ? { x: b.from + 3, y: tier + tier / 2, text: label, anchor: "start", top: false }
       : { x: (b.from + b.to) / 2, y: tier + tier / 2, text: label, anchor: "middle", top: false });
