@@ -262,7 +262,10 @@ export function renderSvg(model, o = {}) {
     out.push(`<text x="${n(g.x + g.w / 2)}" y="${n(hdr.tier * 0.55)}" dy=".35em" text-anchor="middle" font-weight="700" fill="${T.today}" font-size="${px - 1}">${esc(fitText(gapText.dur, g.w - 8, px - 1, true, measure))}</text>`);
     out.push(`<text x="${n(g.x + g.w / 2)}" y="${n(hdr.tier * 1.55)}" dy=".35em" text-anchor="middle" fill="${T.muted}" font-size="${px - 2}">${esc(fitText(gapText.head, g.w - 8, px - 2, false, measure))}</text>`);
   }
-  out.push(`<path d="M${n(axis.todayX - 6)},${headH} L${n(axis.todayX + 6)},${headH} L${n(axis.todayX)},${headH - 9} Z" fill="${T.today}"/>`);
+  // The screen clips what lies outside the axis (hidden hours before its first window or after its last); here it would
+  // be drawn over the table, so it is left out.
+  const inside = (x) => x >= 0 && x <= axis.width;
+  if (inside(axis.todayX)) out.push(`<path d="M${n(axis.todayX - 6)},${headH} L${n(axis.todayX + 6)},${headH} L${n(axis.todayX)},${headH - 9} Z" fill="${T.today}"/>`);
   out.push(`</g>`);
 
   // body
@@ -318,8 +321,11 @@ export function renderSvg(model, o = {}) {
   // bars
   out.push(`<g transform="translate(${n(tableTotal)} 0)">`);
   const small = model.density === "print";
-  for (const b of model.bars) {
-    if (b.row < rowStart || b.row >= rowEnd) continue;
+  for (const b0 of model.bars) {
+    if (b0.row < rowStart || b0.row >= rowEnd) continue;
+    const bx = Math.max(0, b0.x);
+    const b = { ...b0, x: bx, w: Math.min(axis.width, b0.x + b0.w) - bx };
+    if (b.w <= 0) continue;
     const y = (b.row - rowStart) * rowH + b.y;
     const geo = `x="${n(b.x)}" y="${n(y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.rx)}"`;
     const col = b.color ? esc(b.color) : null;
@@ -327,21 +333,22 @@ export function renderSvg(model, o = {}) {
     if (b.kind === "plan") out.push(`<rect ${geo} fill="${col ?? T.plan}"${squeeze}/>`);
     else if (b.kind === "actual") out.push(`<rect ${geo} fill="${model.opts.hatch ? `url(#${hatchId(b.color)})` : col ?? T.actual}" stroke="${col ?? T.actual}" stroke-width="1.5"/>`);
     else out.push(`<rect ${geo} fill="${col ?? T.actual}" fill-opacity="0.28" stroke="${col ?? T.actual}" stroke-width="${small ? 2 : 2.5}" stroke-dasharray="${small ? "5 3" : "7 4"}"/>`);
-    if (b.label) out.push(`<text x="${n(b.label.x)}" y="${n((b.row - rowStart) * rowH + b.label.y)}" dy=".35em" text-anchor="middle" font-size="${px - 2}" font-weight="700" fill="${T.fg}">${esc(b.label.text)}</text>`);
+    if (b.label && inside(b.label.x)) out.push(`<text x="${n(b.label.x)}" y="${n((b.row - rowStart) * rowH + b.label.y)}" dy=".35em" text-anchor="middle" font-size="${px - 2}" font-weight="700" fill="${T.fg}">${esc(b.label.text)}</text>`);
   }
   for (const [id, lab] of model.tags) {
     const r = tasks.findIndex((t) => t.id === id);
-    if (r < rowStart || r >= rowEnd) continue;
+    if (r < rowStart || r >= rowEnd || lab.x < 0) continue;
     const ty = (r - rowStart) * rowH + rowH / 2;
     out.push(`<g opacity=".72"><path transform="translate(${n(lab.x)} ${n(ty - 6)})" d="${TAG_ICON_D}" fill="${tagColor(lab.tags[0], o.theme === "light" ? "light" : "dark")}"/><text x="${n(lab.textX)}" y="${n(ty)}" dy=".35em" font-size="${px - 3}" fill="${T.muted}">${esc(lab.text)}</text></g>`);
   }
   for (const m of markerShapes(axis, model.opts)) {
+    if (!inside(m.x)) continue;
     out.push(`<path d="M${n(m.x)},-11 L${n(m.x + 5)},-6 L${n(m.x)},-1 L${n(m.x - 5)},-6 Z" fill="${T.accent}"/>`);
     out.push(`<line x1="${n(m.x)}" y1="0" x2="${n(m.x)}" y2="${n(bodyH)}" stroke="${T.accent}" stroke-width="1.5" stroke-dasharray="5 3"/>`);
     const label = m.label ? fitText(m.label, bodyH - 12, px - 2, true, measure) : "";
     if (label && bodyH > 24) out.push(`<text transform="translate(${n(m.x + 3)} 6) rotate(90)" font-size="${px - 2}" font-weight="600" fill="${T.accent}" stroke="${T.bg}" stroke-width="3" paint-order="stroke">${esc(label)}</text>`);
   }
-  out.push(`<line x1="${n(axis.todayX)}" y1="${-9}" x2="${n(axis.todayX)}" y2="${n(bodyH)}" stroke="${T.today}" stroke-width="2"/>`);
+  if (inside(axis.todayX)) out.push(`<line x1="${n(axis.todayX)}" y1="${-9}" x2="${n(axis.todayX)}" y2="${n(bodyH)}" stroke="${T.today}" stroke-width="2"/>`);
   out.push(`</g>`);
   out.push(`</g>`); // body
 
