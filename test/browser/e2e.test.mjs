@@ -572,7 +572,7 @@ await test("hour scale: add task, full screen, fit all, export and print", async
 });
 
 await test("hour settings: switching hidden/shaded/normal keeps the same time in view; reload too", async () => {
-  const page = await open({ lang: "ja", note: HNOTE, data: { nonWorking: "hide" } });
+  const page = await open({ lang: "ja", note: HNOTE, data: { nonWorking: "hide" }, now: "2026-12-21T09:00:00" }); // the chart opens at today
   const leftTime = () => page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.leftTime());
   const firstBarVisible = () => page.evaluate(() => {
     const b = [...window.__plugin.blocks][0].lastDraw;
