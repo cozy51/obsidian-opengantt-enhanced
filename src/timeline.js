@@ -262,6 +262,15 @@ function hourAxis(tasks, today, ppdOverride, extra, opt) {
       lastLabelX = c.from;
     }
   }
+  // The end of the axis is labelled too ("19:00", midnight as "24:00"), just inside the right edge. A label too close to
+  // it gives way, except the very first one: on an axis too short for both, the start wins.
+  let endCell = null;
+  if (bottom.length && width - bottom[0].from >= 72) {
+    const end = windows[windows.length - 1].b;
+    const label = clockLabel(end);
+    endCell = { from: width, to: width, label: label === "0:00" ? "24:00" : label, alts: [], date: new Date(end), labelOK: true };
+    for (let i = bottom.length - 1; i > 0 && width - bottom[i].from < 52; i--) { bottom[i].label = ""; bottom[i].labelOK = false; }
+  }
   // The line at a cell's right edge is a major one when the next cell carries a label.
   bottom.forEach((c, i) => { c.minor = !!bottom[i + 1] && !bottom[i + 1].labelOK; });
   // A long day repeats its date every 6 hours (at least ~320 px apart), so a date is always in view while scrolling.
@@ -300,7 +309,7 @@ function hourAxis(tasks, today, ppdOverride, extra, opt) {
 
   return {
     start: new Date(first), end: new Date(last), scale: "hour", ppd: pph * 24, pph, step, snap: cfg.snap, width, x, time, hiddenIn,
-    bottom, top, days, seams, offSpans, freeSpans, windows, todayX: x(now), now: new Date(now), nowInside: now >= first && now < last, config: cfg,
+    bottom, endCell, top, days, seams, offSpans, freeSpans, windows, todayX: x(now), now: new Date(now), nowInside: now >= first && now < last, config: cfg,
   };
 }
 
@@ -469,6 +478,8 @@ export function headerShapes(axis, headH, pick) {
   lines.push({ x1: 0, x2: axis.width, y1: tier, y2: tier });
   const first = axis.bottom[0];
   if (hour && first?.labelOK) lines.push({ x1: first.from, x2: first.from, y1: tier + tier * 0.66, y2: headH, tick: true });
+  const endLabel = axis.endCell && choose(axis.endCell, false);
+  if (endLabel) texts.push({ x: axis.width - 2, y: tier + tier * 0.34, text: endLabel, anchor: "end", top: false });
   for (const b of axis.bottom) {
     const y1 = hour ? tier + tier * (b.minor ? 0.82 : 0.66) : b.minor ? tier + tier * 0.55 : tier;
     lines.push({ x1: b.to, x2: b.to, y1, y2: headH, minor: !!b.minor, tick: hour, day: hour && dayEnds.has(Math.round(b.to * 100)) });
