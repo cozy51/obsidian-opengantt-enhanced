@@ -207,6 +207,18 @@ for (const nonWorking of ["normal", "shade", "hide"]) {
   // too short for two labels: the start stays
   assert.deepEqual(labels(day("13:00", "14:00", { work: { start: 780, end: 840 }, breaks: [] })).map((x) => x.text), ["13:00"]);
 }
+// an afternoon-only chart: the lunch break, the current time, markers and tasks before 13:00 stay off the name column
+for (const kind of ["image", "print"]) {
+  const at = U(2027, 1, 13, 9, 30);
+  const rows = buildTasks([{ label: "Early", plan: ["2027-01-13 10:00", "2027-01-13 11:00"] }, { label: "Across", plan: ["2027-01-13 12:30", "2027-01-13 14:00"] }, { label: "Late", plan: ["2027-01-13 14:00", "2027-01-13 19:00"] }], U(2027, 1, 13), null, [], 0, at);
+  const opts = { progress: true, hatch: true, markers: readMarkers(["2027-01-13 11:00 Early marker"]), time: { nonWorking: "hide", showBreaks: true, breaks: [[720, 780]], work: { start: 780, end: 1140 }, now: at } };
+  const model = layoutChart({ tasks: rows, columns: [], scale: "hour", mode: "both", opts, today: U(2027, 1, 13), now: at, density: kind === "print" ? "print" : undefined, fit: kind === "print" ? { width: 1000, minTimeline: 360 } : null });
+  assert.equal(model.axis.offSpans.length, 0, "the break is outside the axis");
+  const svg = kind === "print" ? buildPrintPages(model, { orientation: "landscape", uid: "t" }).join("") : buildImageSvg(model, { theme: "light", uid: "t" }).svg;
+  assert.ok(!svg.includes("#f59e0b") && !svg.includes("Early marker"), kind);
+  assert.ok(!/<(?:rect|line)[^>]* x1?="-/.test(svg), `${kind}: nothing left of the axis`);
+  assert.equal((svg.match(/<rect[^>]*rx="[^"]*" fill="#5aa6d6"/g) ?? []).length >= 2, true, "the bars in view are drawn");
+}
 // tick interval
 for (const step of [5, 10, 15, 30, 60]) {
   const axis = makeAxis(flat, today, "hour", 7, undefined, [], { step, now });

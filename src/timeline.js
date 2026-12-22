@@ -291,7 +291,9 @@ function hourAxis(tasks, today, ppdOverride, extra, opt) {
   }
   // Shaded non-working time: nights (shade mode), breaks (when shown) and whole days off.
   const offSpans = [];
-  const shadeSpan = (a, b, kind) => { if (b > a) { const xa = x(a); const xb = x(b); if (xb - xa > 0.5) offSpans.push({ x: xa, w: xb - xa, kind }); } };
+  // (kept to the axis: a lunch break before the first visible hour would land on the names in an exported image)
+  const onAxis = (t) => Math.min(width, Math.max(0, x(t)));
+  const shadeSpan = (a, b, kind) => { if (b > a) { const xa = onAxis(a); const xb = onAxis(b); if (xb - xa > 0.5) offSpans.push({ x: xa, w: xb - xa, kind }); } };
   for (const d of days) {
     const base = +d.date;
     if (!hide && offDay?.(d.date)) continue; // whole days off are shaded by the day colours
