@@ -3,7 +3,7 @@ import "./styles.css";
 import { buildTasks, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml, toDate, parseDuration } from "./model.js";
 import { filterTasks, sortTasks, allTags } from "./arrange.js";
 import { nameColors } from "./tree-colors.js";
-import { tagColor, TAG_ICON_D, makeAxis, freeSlots, PPD, DAY } from "./timeline.js";
+import { tagColor, TAG_ICON_D, ALERT_ICON_D, makeAxis, freeSlots, PPD, DAY } from "./timeline.js";
 import { THEMES, DEFAULT_THEME, themeList, themeName, getTheme, schemeOf, customCssTemplate, installThemeStyles } from "./themes.js";
 import { h, svgNode } from "./dom.js";
 import { openDialog } from "./dialog.js";
@@ -11,6 +11,7 @@ import { renderHelp, renderAbout, renderCredits } from "./help.js";
 import { createVisualEditor, pathFromId } from "./visual.js";
 import { createCodeEditor } from "./codeeditor.js";
 import { drawChart } from "./chart.js";
+import { resolveMode, taskAlerts, startDiff, endDiff, overrun } from "./lanes.js";
 import { buildColumns, matchColumn, resolveLayout, visibleColumns, moveStep, moveToVisibleSlot, humanize, sortValue } from "./columns.js";
 import { heightPlan, readMaxHeight, HEIGHT_LIMITS } from "./viewport.js";
 import { layoutChart, buildImageSvg, buildPrintPages, buildPrintHtml, buildCsv, exportFileName, printDesignWidth, estimate, FONT } from "./export.js";
@@ -21,10 +22,10 @@ import { canonicalDoc, ops, emptyRow, rowAt } from "./serialize.js";
 import { patchSource, canonWithIds, rowsAlign } from "./patch.js";
 import { sampleYaml, blankYaml, dayScheduleYaml, daysScheduleYaml, meetingYaml, FREE_CHOICES, fence, blockForCursor } from "./sample.js";
 import { guardSideClicks } from "./guard.js";
-import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, clampSetting, TIME_STEP_CHOICES, SNAP_CHOICES } from "./settings.js";
+import { GanttSettingTab, DEFAULT_SETTINGS, TOOLBAR_PRESETS, COLOR_VARS, BAR_COLOR_KEYS, clampSetting, TIME_STEP_CHOICES, SNAP_CHOICES } from "./settings.js";
 
 const SCALES = ["hour", "day", "week", "month", "year"];
-const MODES = [["planned", "tb.planned"], ["actual", "tb.actual"], ["both", "tb.both"]];
+const MODES = [["planned", "tb.planned"], ["actual", "tb.actual"], ["split", "tb.split"], ["overlay", "tb.overlay"]];
 const DEFAULT_OUTPUT = { orientation: "landscape", theme: "light", title: true, legend: true, toVault: false };
 const FENCE_LANGS = ["gantt", "epq-gantt", "gantt-enhanced"];
 const FENCE_RE = /^((?:[ \t]*>[ \t]?)*)([ \t]*)(`{3,}|~{3,})\s*([\w-]+)?\s*$/;
@@ -229,28 +230,45 @@ class GanttBlock extends MarkdownRenderChild {
     this.hostEl.addEventListener("scroll", hide, true);
   }
 
+  // Enhanced: planned and actual dates, progress, status and how far off the plan, always in the same order; what is not
+  // filled in reads "–".
   fillTooltip(tip, task) {
     tip.empty();
     tip.createDiv({ cls: "epq-gantt-tip-title", text: task.name });
-    const row = (label, value, cls) => {
+    const row = (label, value, cls = "") => {
       if (!value) return;
       const r = tip.createDiv({ cls: "epq-gantt-tip-row" });
       r.createSpan({ cls: `epq-gantt-tip-label ${cls}`, text: label });
       r.createSpan({ text: value });
     };
     const today = this.today;
-    // One line per range; a task with several ranges numbers them ("Planned 1", "Planned 2", ...).
-    const ranges = (name, segs, cls) => {
-      segs.forEach((seg, i) => row(segs.length > 1 ? `${name} ${i + 1}` : name, segText(seg, today), cls));
+    const plan = planSegsOf(task);
+    const fact = factSegsOf(task);
+    const none = "–";
+    const at = (d, timed) => `${fmtTip(d)}${timed ? ` ${fmtClock(d)}` : ""}`;
+    const last = (segs) => segs.reduce((a, b) => (segStop(b) > segStop(a) ? b : a));
+    row(t("tip.planStart"), plan.length ? at(plan[0].start, plan[0].timed) : none, "is-plan");
+    row(t("tip.planEnd"), plan.length ? at(last(plan).end, last(plan).timed) : none, "is-plan");
+    row(t("tip.actualStart"), fact.length ? at(fact[0].start, fact[0].timed) : none, "is-actual");
+    row(t("tip.actualEnd"), !fact.length ? none : task.factOpen ? t("st.progress") : at(last(fact).end, last(fact).timed), "is-actual");
+    // A task in several stretches: each of them too ("Planned 1", "Planned 2", ...).
+    for (const [name, segs, cls] of [[t("tip.planned"), plan, "is-plan"], [t("tip.actual"), fact, "is-actual"]]) {
+      if (segs.length > 1) segs.forEach((seg, i) => row(`${name} ${i + 1}`, segText(seg, today), cls));
+    }
+    row(t("tip.progress"), task.progress == null ? none : `${task.progress}%`, "is-progress");
+    const alerts = taskAlerts(task, today, this.now);
+    const status = t(!fact.length ? "st.idle" : task.factOpen ? "st.progress" : "st.done");
+    row(t("tip.status"), alerts.length ? t("tip.statusWhy", { s: status, a: alerts.map((a) => t(`al.${a.id}`)).join(t("al.sep")) }) : status, alerts.length ? `is-${alerts[0].level}` : "");
+    const diff = (ms, over) => {
+      if (ms == null) return over > 0 ? t("tip.over", { d: durationText(over, t) }) : none;
+      return Math.abs(ms) < MINUTE ? t("tip.same") : t(ms > 0 ? "tip.later" : "tip.earlier", { d: durationText(Math.abs(ms), t) });
     };
-    ranges(t("tip.planned"), planSegsOf(task), "is-plan");
-    ranges(t("tip.actual"), factSegsOf(task), "is-actual");
+    const over = overrun(task, today, this.now);
+    row(t("tip.startGap"), diff(startDiff(task), over.start));
+    row(t("tip.endGap"), diff(endDiff(task), over.end));
     if (task.timed) this.fillTimedTip(row, task);
-    if (task.planDerived || task.factDerived) row(t("tip.dates"), t("tip.fromSubtasks"), "");
-    const open = factSegsOf(task).find((seg) => seg.open);
-    if (open) row(t("tip.progress"), t("tip.openProgress", { start: fmtTip(open.start), n: dayCount(open.start, today), p: task.progress }), "is-actual");
-    else if (task.dateActualStart || task.progressSet != null) row(t("tip.progress"), `${task.progress}%`, "");
-    for (const [key, value] of Object.entries(task.extra ?? {})) row(humanize(key), value, "");
+    if (task.planDerived || task.factDerived) row(t("tip.dates"), t("tip.fromSubtasks"));
+    for (const [key, value] of Object.entries(task.extra ?? {})) row(humanize(key), value);
     if (task.tags?.length) {
       const wrap = tip.createDiv({ cls: "epq-gantt-tip-tags" });
       const scheme = this.scheme();
@@ -262,8 +280,8 @@ class GanttBlock extends MarkdownRenderChild {
     if (task.notes) tip.createDiv({ cls: "epq-gantt-tip-notes", text: task.notes });
   }
 
-  // Enhanced: for a task with times, how long the plan and the actual work take (elapsed and working time), and how the
-  // actual start, end and duration differ from the plan.
+  // Enhanced: for a task with times, how long the plan and the actual work take (elapsed and working time), and the
+  // difference between the two.
   fillTimedTip(row, task) {
     const cfg = this.timeConfig();
     const total = (segs) => segs.reduce((a, sg) => a + Math.max(0, segStop(sg) - +sg.start), 0);
@@ -273,14 +291,9 @@ class GanttBlock extends MarkdownRenderChild {
     const dur = (segs) => t("tip.working", { e: durationText(total(segs), t), w: durationText(working(segs), t) });
     if (plan.length) row(t("tip.planDur"), dur(plan), "is-plan");
     if (fact.length) row(t("tip.actualDur"), dur(fact), "is-actual");
-    if (!plan.length || !task.dateActualStart) return;
-    const diff = (ms, later, earlier) => (Math.abs(ms) < MINUTE ? t("tip.same") : t(ms > 0 ? later : earlier, { d: durationText(Math.abs(ms), t) }));
-    const parts = [`${t("tip.startDiff")} ${diff(+task.dateActualStart - +task.datePlannedStart, "tip.later", "tip.earlier")}`];
-    if (!task.factOpen) {
-      parts.push(`${t("tip.endDiff")} ${diff(task.factStop - task.planStop, "tip.later", "tip.earlier")}`);
-      parts.push(`${t("tip.durDiff")} ${diff(total(fact) - total(plan), "tip.longer", "tip.shorter")}`);
-    }
-    row(t("tip.vsPlan"), parts.join(" / "), "");
+    if (!plan.length || !fact.length || task.factOpen) return;
+    const ms = total(fact) - total(plan);
+    row(t("tip.durDiff"), Math.abs(ms) < MINUTE ? t("tip.same") : t(ms > 0 ? "tip.longer" : "tip.shorter", { d: durationText(Math.abs(ms), t) }));
   }
 
   // ---- Enhanced: hour scale settings ------------------------------------------------------------------------------
@@ -322,7 +335,7 @@ class GanttBlock extends MarkdownRenderChild {
 
   // The block options as drawn: the YAML's, with the hour scale settings worked out.
   drawOpts() {
-    return { ...this.opts, time: this.timeConfig(), collapseGap: this.plugin.state.collapseGap !== false };
+    return { ...this.opts, time: this.timeConfig(), collapseGap: this.plugin.state.collapseGap !== false, progressText: this.plugin.state.showProgressText !== false };
   }
 
   setTimeOption(patch) {
@@ -543,7 +556,11 @@ class GanttBlock extends MarkdownRenderChild {
   sizes() {
     const st = this.plugin.state;
     const rowH = clampSetting("rowHeight", st.rowHeight);
-    return { rowH, barH: Math.min(rowH - 4, clampSetting("barHeight", st.barHeight)), barRadius: clampSetting("barRadius", st.barRadius), fontSize: clampSetting("fontSize", st.fontSize) };
+    return {
+      rowH, barH: Math.min(rowH - 4, clampSetting("barHeight", st.barHeight)),
+      planH: clampSetting("planBarHeight", st.planBarHeight), actualH: clampSetting("actualBarHeight", st.actualBarHeight), barGap: clampSetting("barGap", st.barGap),
+      barRadius: clampSetting("barRadius", st.barRadius), fontSize: clampSetting("fontSize", st.fontSize),
+    };
   }
 
   holidays() {
@@ -696,7 +713,7 @@ class GanttBlock extends MarkdownRenderChild {
     const view = this.view();
     this.state = {
       scale: SCALES.includes(view.scale) ? view.scale : opts.scale,
-      mode: MODES.some(([m]) => m === view.mode) ? view.mode : opts.mode,
+      mode: resolveMode({ saved: view.mode, yaml: opts.mode, yamlSet: opts.modeSet, preferred: this.plugin.state.defaultMode }),
       ppd: view.ppd > 0 ? view.ppd : null,
     };
     const parents = new Set(parentIds(tasks));
@@ -1251,20 +1268,27 @@ class GanttBlock extends MarkdownRenderChild {
       widths: this.effectiveWidths(),
       allTasks: this.tasks,
       colorSeed: this.colorSeed(),
+      sizes: this.sizes(),
     });
+  }
+
+  // The bar colours chosen in the settings, for print and image export (the rest keeps the light or dark export look).
+  barColors() {
+    const c = this.plugin.state.colors ?? {};
+    return Object.fromEntries(BAR_COLOR_KEYS.filter((k) => /^#[0-9a-f]{6}$/i.test(c[k] ?? "")).map((k) => [k, c[k]]));
   }
 
   imageSvg() {
     const out = this.plugin.state.output;
     return buildImageSvg(this.exportModel("screen"), {
-      theme: out.theme, uid: `${this.id}-img`, title: out.title ? this.chartTitle() : "", legend: out.legend, measure: this.measurer(),
+      theme: out.theme, uid: `${this.id}-img`, title: out.title ? this.chartTitle() : "", legend: out.legend, measure: this.measurer(), colors: this.barColors(),
     });
   }
 
   printSvgs() {
     const out = this.plugin.state.output;
     return buildPrintPages(this.exportModel("print"), {
-      title: out.title ? this.chartTitle() : "", legend: out.legend, orientation: out.orientation, uid: `${this.id}-pp`, measure: this.measurer(),
+      title: out.title ? this.chartTitle() : "", legend: out.legend, orientation: out.orientation, uid: `${this.id}-pp`, measure: this.measurer(), colors: this.barColors(),
     });
   }
 
@@ -1435,10 +1459,7 @@ class GanttBlock extends MarkdownRenderChild {
   legendShown() {
     const v = this.view().legend;
     if (typeof v === "boolean") return v;
-    const st = this.plugin.state;
-    if (st.legend === "show") return true;
-    if (st.legend === "hide") return false;
-    return st.toolbarMode !== "simple";
+    return this.plugin.state.legend !== "hide";
   }
 
   toggleLegend() {
@@ -1467,6 +1488,7 @@ class GanttBlock extends MarkdownRenderChild {
   setMode(mode) {
     this.state.mode = mode;
     this.view({ mode });
+    this.plugin.saveState(); // at once: kept even if Obsidian is closed right after
     this.draw();
     this.syncButtons();
   }
@@ -1690,17 +1712,21 @@ class GanttBlock extends MarkdownRenderChild {
       const sw = it.createEl("i", { cls: swatchCls });
       if (style) sw.setAttr("style", style);
       it.createSpan({ text });
+      return it;
     };
 
     const bars = legend.createDiv({ cls: "epq-gantt-legend-group" });
-    bars.createSpan({ cls: "epq-gantt-legend-title", text: t("lg.bars") });
     item(bars, "sw sw-plan", t("lg.planned"));
     item(bars, "sw sw-actual", t("lg.actual"));
     if (opts.progress) item(bars, "sw sw-progress", t("lg.progress"));
+    for (const level of ["delay", "overdue"]) {
+      item(bars, "sw sw-alert", t(`lg.${level}`)).querySelector(".sw").append(svgNode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="${ALERT_ICON_D}" fill-rule="evenodd" style="fill:var(--oge-${level}-color)"/></svg>`));
+    }
     item(bars, "sw sw-today", t("lg.today"));
     if (opts.markers?.length) item(bars, "sw sw-marker", t("lg.marker"));
 
-    const text = legend.createDiv({ cls: "epq-gantt-legend-group" });
+    // The rest (task text colours, days off, hour scale, a note) opens on demand, so the key stays one short line.
+    const text = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-more" });
     text.createSpan({ cls: "epq-gantt-legend-title", text: t("lg.text") });
     for (const [st, v] of [["idle", "not-started"], ["progress", "in-progress"], ["overdue", "overdue"], ["done", "completed"], ["late", "completed-late"]]) {
       item(text, "dot", t(`st.${st}`), `background:var(--tsg-${v}-fg-color)`);
@@ -1708,22 +1734,32 @@ class GanttBlock extends MarkdownRenderChild {
 
     const s = this.plugin.state;
     if (s.shadeDays && (s.saturday || s.sunday || s.japaneseHolidays || this.plugin.companyHolidays().length)) {
-      const days = legend.createDiv({ cls: "epq-gantt-legend-group" });
+      const days = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-more" });
       if (s.saturday) item(days, "sw sw-day epq-day-saturday", t("lg.saturday"));
       if (s.sunday || s.japaneseHolidays) item(days, "sw sw-day epq-day-sunday", t("lg.sunday"));
       if (this.plugin.companyHolidays().length) item(days, "sw sw-day epq-day-company", t("lg.companyHoliday"));
     }
 
     // Hour scale only (hidden by CSS on the other scales).
-    const hours = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-hour" });
+    const hours = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-hour epq-lg-more" });
     item(hours, "sw sw-off", t("lg.offHours"));
     item(hours, "sw sw-break", t("lg.break"));
     item(hours, "sw sw-squeezed", t("lg.squeezed"));
 
-    const note = legend.createDiv({ cls: "epq-gantt-legend-note" });
+    const note = legend.createDiv({ cls: "epq-gantt-legend-note epq-lg-more" });
     note.createSpan({ text: t("lg.note1") });
     note.createEl("code", { text: "fact: [date]" });
     note.createSpan({ text: t("lg.note2") });
+
+    const more = bars.createEl("button", { cls: "epq-lg-toggle", attr: { type: "button" } });
+    const sync = () => {
+      const open = !!this.view().legendMore;
+      legend.toggleClass("is-detailed", open);
+      more.textContent = t(open ? "lg.less" : "lg.more");
+      more.setAttribute("aria-expanded", String(open));
+    };
+    more.addEventListener("click", () => { this.view({ legendMore: this.view().legendMore ? undefined : true }); sync(); });
+    sync();
     return legend;
   }
 

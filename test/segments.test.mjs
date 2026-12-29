@@ -41,11 +41,10 @@ assert.equal(iso(openLast.dateActualEnd), "2026-10-06");
 assert.equal(unsorted.factOpen, true);
 
 // ---- progress
-assert.equal(multi.progress, 100);                       // last actual range is closed
-// both planned ranges are behind us by 6 Oct (9 of 9 planned days), but an open task never reads 100%
-assert.equal(openLast.progress, 99);
+assert.equal(multi.progress, null);                      // only what was entered, whatever the dates say
+assert.equal(openLast.progress, null);
 const inFlight = buildTasks([{ label: "p", plan: [["2026-09-28", "2026-10-02"], ["2026-10-12", "2026-10-16"]], fact: [["2026-09-28"]] }], today)[0];
-assert.equal(inFlight.progress, Math.round((4 / 8) * 100)); // 4 of the 8 planned (end - start) days are behind us
+assert.equal(inFlight.progress, null);
 
 // ---- durations count the days inside ranges, not the gaps
 assert.equal(plannedDays(multi), 6 + 5);
@@ -75,9 +74,8 @@ for (const sc of ["day", "week", "month", "year"]) {
   assert.deepEqual(barsFor(multi, ax, "planned", { progress: true }, today).map((b) => b.kind), ["plan", "plan"]);
   assert.deepEqual(barsFor(multi, ax, "actual", { progress: true }, today).map((b) => b.kind), ["actual", "actual"]);
   const ob = barsFor(openLast, ax, "both", { progress: true }, today);
-  assert.deepEqual(ob.map((b) => b.kind), ["plan", "plan", "actual", "progress"]);
-  assert.ok(Math.abs(ob[3].x + ob[3].w - (ax.x(today) + ax.ppd)) < 1e-6); // open range still ends at today
-  assert.equal(barsFor(openLast, ax, "both", { progress: false }, today)[3].kind, "actual");
+  assert.deepEqual(ob.map((b) => b.kind), ["plan", "plan", "actual", "actual"]);
+  assert.ok(Math.abs(ob[3].x + ob[3].w - ax.todayX) < 1e-6);     // open range ends at the today line
 }
 
 // ---- columns and CSV

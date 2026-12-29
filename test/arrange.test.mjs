@@ -5,7 +5,7 @@ import { buildTasks, readTags, readBlockOptions } from "../src/model.js";
 import { nameColors, hexToHsl, hash } from "../src/tree-colors.js";
 import { parseSortSpec, sortTasks, filterTasks, allTags } from "../src/arrange.js";
 import { buildColumns, sortValue } from "../src/columns.js";
-import { THEMES, themeCss, themeList, getTheme, customCssTemplate, installThemeStyles } from "../src/themes.js";
+import { THEMES, BAR_COLORS, themeCss, themeList, getTheme, customCssTemplate, installThemeStyles } from "../src/themes.js";
 import { syncVersions, readVersion, ROOT } from "../scripts/sync-version.mjs";
 
 const today = new Date(Date.UTC(2026, 9, 17));
@@ -15,7 +15,7 @@ const rows = [
     { label: "Task 2", plan: ["2026-09-15", "2026-09-18"], fact: ["2026-09-15", "2026-09-17"] },
     { label: "No dates" },
   ] },
-  { label: "Plan", plan: ["2026-09-01", "2026-09-10"], fact: ["2026-09-01", "2026-09-12"], tags: ["#ops"] },
+  { label: "Plan", plan: ["2026-09-01", "2026-09-10"], fact: ["2026-09-01", "2026-09-12"], progress: 100, tags: ["#ops"] },
   { label: "Ship", plan: ["2026-10-12", "2026-10-16"], color: "#e06c75" },
 ];
 const tasks = buildTasks(rows, today);
@@ -121,8 +121,17 @@ const ratio = (a, b2) => { const [x, y] = [lum(a), lum(b2)].sort((p, q) => q - p
 for (const t of THEMES.filter((x) => !x.obsidianOnly)) {
   assert.ok(ratio(t.vars["--og-fg"], t.vars["--og-bg"]) >= 7, `${t.id} text contrast`);
   assert.ok(ratio(t.vars["--og-on-accent"], t.vars["--og-accent"]) >= 4.5, `${t.id} accent button contrast`);
-  assert.ok(ratio(t.vars["--tsg-chart-bar-color-1"], t.vars["--og-bg"]) >= 3, `${t.id} planned bar contrast`);   // graphics need 3:1
-  assert.ok(ratio(t.vars["--tsg-chart-bar-color-2"], t.vars["--og-bg"]) >= 3, `${t.id} actual bar contrast`);
+  // graphics need 3:1. The Enhanced presets share the light planned / actual colours of the display spec, which on a
+  // light background can't reach it: there the progress and the warnings must.
+  const spec = t.vars["--tsg-chart-bar-color-1"] === BAR_COLORS.plan;
+  if (!spec) {
+    assert.ok(ratio(t.vars["--tsg-chart-bar-color-1"], t.vars["--og-bg"]) >= 3, `${t.id} planned bar contrast`);
+    assert.ok(ratio(t.vars["--tsg-chart-bar-color-2"], t.vars["--og-bg"]) >= 3, `${t.id} actual bar contrast`);
+  } else {
+    assert.ok(ratio(BAR_COLORS.progress, t.vars["--og-bg"]) >= 3, `${t.id} progress contrast`);
+    assert.ok(ratio(BAR_COLORS.overdue, t.vars["--og-bg"]) >= 3, `${t.id} overdue contrast`);
+    assert.ok(ratio(BAR_COLORS.progress, BAR_COLORS.actual) >= 3, "progress inside the actual bar");
+  }
   assert.ok(ratio(t.vars["--og-fg-3"], t.vars["--og-bg"]) >= 4.5, `${t.id} quiet text contrast`);
 }
 assert.ok(customCssTemplate().includes("--og-bg:") && customCssTemplate().includes("--og-scheme"));

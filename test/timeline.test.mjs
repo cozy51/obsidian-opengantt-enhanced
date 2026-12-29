@@ -9,9 +9,9 @@ for (const sc of ["day","week","month","year"]) {
   assert.equal(p.x, ax.x(t[0].datePlannedStart));
   assert.ok(a.w > p.w);
   const [,pr] = barsFor(t[1], ax, "both", {progress:true}, today);
-  assert.equal(pr.kind, "progress");
-  // progress bar ends at the same x as the today line's day column
-  assert.ok(Math.abs((pr.x + pr.w) - (ax.x(today) + ax.ppd)) < 1e-6);
+  assert.equal(pr.kind, "actual");
+  // work in progress: the actual bar ends at the today line
+  assert.ok(Math.abs((pr.x + pr.w) - ax.todayX) < 1e-6);
   assert.ok(Math.abs(ax.todayX - (ax.x(today) + ax.ppd/2)) < 1e-6);
   assert.ok(ax.bottom.length > 0 && ax.width > 0);
 }

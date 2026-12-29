@@ -43,7 +43,7 @@ function dateTime(value, onChange, aria) {
   time.addEventListener("input", fire);
   return [date, time];
 }
-const MODES = () => [["planned", tr("ve.planned")], ["actual", tr("ve.actual")], ["both", tr("ve.both")]];
+const MODES = () => [["both", tr("ve.both")], ["planned", tr("ve.planned")], ["actual", tr("ve.actual")], ["split", tr("ve.split")], ["overlay", tr("ve.overlay")]];
 
 const field = (label, control, hint) => h("label", { class: "epq-vis-field" }, h("span", { class: "epq-vis-label", text: label }), control, hint ? h("span", { class: "epq-vis-hint", text: hint }) : null);
 const btn = (text, title, onclick, cls = "") => h("button", { type: "button", class: `epq-vis-btn ${cls}`, title, "aria-label": title, text, onclick });
@@ -152,7 +152,7 @@ export function createVisualEditor({ parse, setText }) {
         field(tr("ve.sortBy"), select([["", tr("sp.original")], ["name", tr("col.name")], ...colChoices], sortSpec?.key ?? "", (v) => setOpt("sort", v ? `${v}${sortSpec?.dir === "desc" ? " desc" : ""}` : "", ""))),
         field(tr("ve.sortOrder"), select([["asc", tr("sp.asc")], ["desc", tr("sp.desc")]], sortSpec?.dir ?? "asc", (v) => { if (sortSpec) setOpt("sort", `${sortSpec.key}${v === "desc" ? " desc" : ""}`, ""); }))),
       h("div", { class: "epq-vis-checks" },
-        check(tr("ve.hatch"), o.hatch ?? DEFAULTS.hatch, (v) => setOpt("hatch", v, true)),
+        check(tr("ve.hatch"), o.hatch ?? DEFAULTS.hatch, (v) => setOpt("hatch", v, false)),
         check(tr("ve.progressBars"), o.progress ?? DEFAULTS.progress, (v) => setOpt("progress", v, true)),
         check(tr("ve.weekends"), o.weekends, (v) => setOpt("weekends", v, false)),
         check(tr("ve.tagLabels"), o.tagLabels ?? true, (v) => setOpt("tagLabels", v, true)),

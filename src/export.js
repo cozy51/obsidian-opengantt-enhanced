@@ -3,9 +3,11 @@
 //
 // The whole chart is laid out here (no scrolling, no viewport), using the same axis and bar geometry as the
 // live chart (see timeline.js), so what you print is what you see.
-import { makeAxis, gapLabels, zigzagPath, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, tagLabels, tagColor, TAG_ICON_D, ALERT_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths } from "./columns.js";
 import { nameColors } from "./tree-colors.js";
+import { BAR_COLORS } from "./themes.js";
+import { inkOn, INK_DARK, INK_LIGHT } from "./lanes.js";
 import { t as tr, fmtDate, scaleName } from "./i18n.js";
 
 export const FONT = "Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
@@ -14,12 +16,12 @@ export const PAD = 8;
 export const THEMES = {
   dark: {
     bg: "#1d2021", fg: "#fbf1c7", muted: "#d5c4a1", line: "#7c6f64", lineAlpha: 0.5, headBg: "#504945",
-    plan: "#7fc4e8", actual: "#b8e04a", today: "#ff5544", accent: "#fabd2f", edge: { start: "#8ab4ff", end: "#ff8a80" },
+    ...BAR_COLORS, accent: "#fabd2f", edge: { start: "#8ab4ff", end: "#ff8a80" },
     status: { idle: "#d5c4a1", progress: "#fabd2f", overdue: "#ff6b5a", done: "#b8e04a", late: "#ffa040" },
   },
   light: {
     bg: "#ffffff", fg: "#282828", muted: "#504945", line: "#a89984", lineAlpha: 0.65, headBg: "#ebdbb2",
-    plan: "#5aa6d6", actual: "#5f8a0e", today: "#cc241d", accent: "#b57614", edge: { start: "#1d4ed8", end: "#c81e1e" },
+    ...BAR_COLORS, accent: "#b57614", edge: { start: "#1d4ed8", end: "#c81e1e" },
     status: { idle: "#504945", progress: "#b57614", overdue: "#cc241d", done: "#5f7a0a", late: "#af3a03" },
   },
 };
@@ -57,7 +59,7 @@ export const longDate = (d) => fmtDate(d, "ymd");
 // Works out every size once: row height, column widths, the axis and the bars.
 // density "screen" matches the on-screen chart; "print" is more compact.
 // fit = { width, minTimeline } squeezes the timeline so the whole chart is about `width` px wide.
-export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode, opts, today, now = today, density = "screen", fit = null, measure = estimate, widths = {}, allTasks = null, colorSeed = "" }) {
+export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode, opts, today, now = today, density = "screen", fit = null, measure = estimate, widths = {}, allTasks = null, colorSeed = "", sizes = null }) {
   const print = density === "print";
   const rowH = print ? 30 : 40;
   const barTop = print ? 6 : 7;
@@ -98,7 +100,10 @@ export function layoutChart({ tasks, collapsed = new Set(), columns, scale, mode
       }
     }
   }
-  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH, barTop });
+  // Enhanced: the bar heights from the settings, to the scale of this layout's rows.
+  const k = sizes ? rowH / sizes.rowH : 1;
+  const heights = sizes ? { barH: sizes.barH * k, planH: sizes.planH * k, actualH: sizes.actualH * k, gap: sizes.barGap * k } : {};
+  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, now, ...heights });
   const tags = opts.tagLabels === false ? new Map() : tagLabels(tasks, bars, axis, (t, size) => measure(t, size, false), px - 3);
   return { tasks, allTasks: allTasks ?? tasks, colorSeed, collapsed, cols, nameW, tableTotal, axis, bars, tags, rowH, headH, barTop, px, width: tableTotal + axis.width, scale, mode, opts, today, now, env, density };
 }
@@ -110,7 +115,8 @@ function legendItems(model) {
     { kind: "plan", text: tr("lg.planned") },
     { kind: "actual", text: tr("lg.actual") },
   ];
-  if (model.opts.progress && model.tasks.some((t) => t.factOpen)) items.push({ kind: "progress", text: tr("lg.progress") });
+  if (model.opts.progress) items.push({ kind: "progress", text: tr("lg.progress") });
+  items.push({ kind: "delay", text: tr("lg.delay") }, { kind: "overdue", text: tr("lg.overdue") });
   items.push({ kind: "today", text: tr("lg.today") });
   if (model.opts.markers?.length) items.push({ kind: "marker", text: tr("lg.markerShort") });
   items.push(
@@ -123,7 +129,7 @@ function legendItems(model) {
   return items;
 }
 
-const SWATCH_W = { plan: 26, actual: 26, progress: 26, today: 2, marker: 2, dot: 9 };
+const SWATCH_W = { plan: 26, actual: 26, progress: 26, delay: 12, overdue: 12, today: 2, marker: 2, dot: 9 };
 
 // Flows the legend onto as many lines as needed for `width`.
 export function legendLayout(model, width, measure = estimate) {
@@ -175,9 +181,45 @@ export function planPages(rowCount, { overhead, rowH, width, orientation }) {
 
 // ---- SVG -------------------------------------------------------------------------------------
 
+// One bar with its progress, number and warning (the same parts as on screen, see drawBar in chart.js). What lies outside
+// the axis is left out: here it would be drawn over the table.
+function barSvg(b, y0, axisW, T, { hatch }) {
+  const out = [];
+  const y = y0 + b.y;
+  const x = Math.max(0, b.x);
+  const w = Math.min(axisW, b.x + b.w) - x;
+  const col = b.color ? esc(b.color) : null;
+  const lab = b.label;
+  const text = (cx, cy, fill, halo = "") => `<text x="${n(cx)}" y="${n(cy)}" dy=".35em"${lab.inside ? ' text-anchor="middle"' : ""} font-size="${n(lab.px)}" font-weight="700" fill="${fill}"${halo}>${esc(lab.text)}</text>`;
+  if (b.kind !== "note" && w > 0) {
+    const geo = `x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(b.h)}" rx="${n(b.rx)}"`;
+    const squeeze = b.squeezed ? ` stroke="${T.accent}" stroke-width="1.5" stroke-dasharray="3 2"` : "";
+    // A task's own colour is mixed with white (actual) or black (progress) by laying it over them: image viewers don't
+    // know color-mix().
+    if (b.kind === "plan") out.push(`<rect ${geo} fill="${col ?? T.plan}"${squeeze}/>`);
+    else if (col) out.push(`<rect ${geo} fill="#fff"/><rect ${geo} fill="${col}" fill-opacity=".45"${squeeze}/>`);
+    else out.push(`<rect ${geo} fill="${T.actual}"${squeeze}/>`);
+    if (hatch && b.kind === "actual") out.push(`<rect ${geo} fill="url(#${hatch})" fill-opacity=".3"/>`);
+    const shown = lab?.inside && lab.x >= 0 && lab.x <= axisW;
+    if (shown) out.push(text(lab.x, y0 + lab.y, col ? INK_DARK : inkOn(T.actual)));
+    const doneW = b.fill > 0 ? Math.min(axisW, b.x + b.fill) - x : 0;
+    if (doneW > 0) {
+      const full = `x="${n(b.x - x)}" y="0" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.rx)}"`;
+      out.push(`<svg x="${n(x)}" y="${n(y)}" width="${n(doneW)}" height="${n(b.h)}" overflow="hidden">`);
+      out.push(col ? `<rect ${full} fill="#000"/><rect ${full} fill="${col}" fill-opacity=".6"/>` : `<rect ${full} fill="${T.progress}"/>`);
+      if (shown) out.push(text(lab.x - x, lab.y - b.y, col ? INK_LIGHT : inkOn(T.progress, INK_LIGHT)));
+      out.push(`</svg>`);
+    }
+    if (b.alert) out.push(`<rect ${geo} fill="none" stroke="${T[b.alert]}" stroke-width="2"/>`);
+  }
+  if (b.alert && b.iconX != null && w > 0) out.push(`<path transform="translate(${n(b.iconX)} ${n(y0 + b.iconY)})" d="${ALERT_ICON_D}" fill-rule="evenodd" fill="${T[b.alert]}" stroke="${T.bg}" stroke-width="2" stroke-linejoin="round" paint-order="stroke"/>`);
+  if (lab && !lab.inside && lab.x >= 0 && lab.x <= axisW) out.push(text(lab.x, y0 + lab.y, T.fg, ` stroke="${T.bg}" stroke-width="3" stroke-linejoin="round" paint-order="stroke"`));
+  return out.join("");
+}
+
 // One SVG for rows [rowStart, rowEnd) of the model.
 export function renderSvg(model, o = {}) {
-  const T = THEMES[o.theme] ?? THEMES.light;
+  const T = { ...(THEMES[o.theme] ?? THEMES.light), ...(o.colors ?? {}) }; // colors: the bar colours chosen in the settings
   const measure = o.measure ?? estimate;
   const { rowH, headH, px, axis, nameW, tableTotal, cols } = model;
   const tasks = model.tasks;
@@ -199,10 +241,7 @@ export function renderSvg(model, o = {}) {
 
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}" font-size="${px}">`);
-  const colors = barColors(model.bars);
-  const hatchId = (c) => (c ? `${uid}-hatch-${colors.indexOf(c)}` : `${uid}-hatch`);
-  const patterns = [null, ...colors].map((c) => `<pattern id="${hatchId(c)}" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)"><rect width="3.5" height="8" fill="${esc(c ?? T.actual)}"/></pattern>`);
-  out.push(`<defs>${patterns.join("")}</defs>`);
+  if (model.opts.hatch) out.push(`<defs><pattern id="${uid}-hatch" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)"><rect width="3.5" height="8" fill="${esc(T.progress)}"/></pattern></defs>`);
   out.push(`<rect width="${W}" height="${H}" fill="${T.bg}"/>`);
 
   if (o.title) out.push(`<text x="${PAD}" y="${PAD + 16}" font-size="18" font-weight="700" fill="${T.fg}">${esc(fitText(o.title, W - PAD * 2, 18, true, measure))}</text>`);
@@ -320,21 +359,7 @@ export function renderSvg(model, o = {}) {
 
   // bars
   out.push(`<g transform="translate(${n(tableTotal)} 0)">`);
-  const small = model.density === "print";
-  for (const b0 of model.bars) {
-    if (b0.row < rowStart || b0.row >= rowEnd) continue;
-    const bx = Math.max(0, b0.x);
-    const b = { ...b0, x: bx, w: Math.min(axis.width, b0.x + b0.w) - bx };
-    if (b.w <= 0) continue;
-    const y = (b.row - rowStart) * rowH + b.y;
-    const geo = `x="${n(b.x)}" y="${n(y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.rx)}"`;
-    const col = b.color ? esc(b.color) : null;
-    const squeeze = b.squeezed ? ` stroke="${T.accent}" stroke-width="1.5" stroke-dasharray="3 2"` : "";
-    if (b.kind === "plan") out.push(`<rect ${geo} fill="${col ?? T.plan}"${squeeze}/>`);
-    else if (b.kind === "actual") out.push(`<rect ${geo} fill="${model.opts.hatch ? `url(#${hatchId(b.color)})` : col ?? T.actual}" stroke="${col ?? T.actual}" stroke-width="1.5"/>`);
-    else out.push(`<rect ${geo} fill="${col ?? T.actual}" fill-opacity="0.28" stroke="${col ?? T.actual}" stroke-width="${small ? 2 : 2.5}" stroke-dasharray="${small ? "5 3" : "7 4"}"/>`);
-    if (b.label && inside(b.label.x)) out.push(`<text x="${n(b.label.x)}" y="${n((b.row - rowStart) * rowH + b.label.y)}" dy=".35em" text-anchor="middle" font-size="${px - 2}" font-weight="700" fill="${T.fg}">${esc(b.label.text)}</text>`);
-  }
+  for (const b of model.bars) if (b.row >= rowStart && b.row < rowEnd) out.push(barSvg(b, (b.row - rowStart) * rowH, axis.width, T, { hatch: model.opts.hatch ? `${uid}-hatch` : null }));
   for (const [id, lab] of model.tags) {
     const r = tasks.findIndex((t) => t.id === id);
     if (r < rowStart || r >= rowEnd || lab.x < 0) continue;
@@ -361,8 +386,9 @@ export function renderSvg(model, o = {}) {
       const sw = SWATCH_W[it.kind];
       let shape;
       if (it.kind === "plan") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.plan}"/>`;
-      else if (it.kind === "actual") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="url(#${uid}-hatch)" stroke="${T.actual}" stroke-width="1.2"/>`;
-      else if (it.kind === "progress") shape = `<rect x="${it.x + 1}" y="${cy - 3}" width="${sw - 2}" height="6" rx="2" fill="${T.actual}" fill-opacity="0.28" stroke="${T.actual}" stroke-width="1.5" stroke-dasharray="4 2"/>`;
+      else if (it.kind === "actual") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.actual}"/>`;
+      else if (it.kind === "progress") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.actual}"/><rect x="${it.x}" y="${cy - 4}" width="${n(sw * 0.6)}" height="8" rx="3" fill="${T.progress}"/>`;
+      else if (it.kind === "delay" || it.kind === "overdue") shape = `<path transform="translate(${it.x} ${cy - 6})" d="${ALERT_ICON_D}" fill-rule="evenodd" fill="${T[it.kind]}"/>`;
       else if (it.kind === "marker") shape = `<rect x="${it.x}" y="${cy - 6}" width="2" height="12" fill="${T.accent}"/>`;
       else if (it.kind === "today") shape = `<rect x="${it.x}" y="${cy - 6}" width="2" height="12" fill="${T.today}"/>`;
       else shape = `<circle cx="${it.x + 4.5}" cy="${cy}" r="4.5" fill="${T.status[it.status]}"/>`;
@@ -378,17 +404,17 @@ export function renderSvg(model, o = {}) {
 }
 
 export function describeView(model) {
-  const what = tr(model.mode === "planned" ? "ex.viewPlanned" : model.mode === "actual" ? "ex.viewActual" : "ex.viewBoth");
+  const what = tr(model.mode === "planned" ? "ex.viewPlanned" : model.mode === "actual" ? "ex.viewActual" : model.mode === "overlay" ? "tb.overlay" : "tb.split");
   return `${what} \u00B7 ${tr("ex.scale", { s: scaleName(model.scale) })} \u00B7 ${longDate(model.today)}`;
 }
 
 // One standalone SVG for the whole chart (PNG and SVG export). Pass a model laid out with density "screen".
-export function buildImageSvg(model, { theme = "light", uid = "img", title = "", legend = true, measure = estimate } = {}) {
-  return renderSvg(model, { theme, uid, title, subtitle: title ? describeView(model) : "", legend, measure });
+export function buildImageSvg(model, { theme = "light", uid = "img", title = "", legend = true, measure = estimate, colors = null } = {}) {
+  return renderSvg(model, { theme, uid, title, subtitle: title ? describeView(model) : "", legend, measure, colors });
 }
 
 // SVG strings, one per printed page, for a model laid out with density "print" and `fit`.
-export function buildPrintPages(model, { title = "", legend = true, orientation = "landscape", uid = "pg", measure = estimate } = {}) {
+export function buildPrintPages(model, { title = "", legend = true, orientation = "landscape", uid = "pg", measure = estimate, colors = null } = {}) {
   const W = model.width + PAD * 2;
   const overhead = PAD * 2 + (title ? TITLE_H : 0) + model.headH + (legend ? 12 + legendLayout(model, W - PAD * 2, measure).h : 0) + FOOTER_H;
   const ranges = planPages(model.tasks.length, { overhead, rowH: model.rowH, width: W, orientation });
@@ -396,7 +422,7 @@ export function buildPrintPages(model, { title = "", legend = true, orientation 
     renderSvg(model, {
       theme: "light", uid: `${uid}-${i}`, rowStart: a, rowEnd: b,
       title: i === 0 ? title : "", subtitle: i === 0 && title ? describeView(model) : "",
-      legend, page: { n: i + 1, of: ranges.length }, measure,
+      legend, page: { n: i + 1, of: ranges.length }, measure, colors,
     }).svg,
   );
 }

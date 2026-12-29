@@ -1,10 +1,11 @@
 // Pure time-axis and bar geometry. No DOM, so it can be tested in Node.
-// One function (axis.x) maps a date to a pixel position; planned bars, actual bars, progress bars
+// One function (axis.x) maps a date to a pixel position; planned bars, actual bars
 // and the today line ALL go through it, so they can never disagree.
 
 import { planSegsOf, factSegsOf } from "./model.js";
 import { fmtDate, spanText, t as tr } from "./i18n.js";
 import { segStop, dayOf, workIntervals, HOUR, MINUTE } from "./datetime.js";
+import { barLanes, taskAlerts } from "./lanes.js";
 
 export const DAY = 86400000;
 export const PPD = { day: 28, week: 9, month: 3, year: 0.9 }; // pixels per day for each scale
@@ -407,9 +408,6 @@ export function daySpans(axis, { saturday = true, sunday = true, holidays = null
   return out;
 }
 
-// The distinct custom task colours used by a list of bars, in first-seen order (each needs its own hatch pattern).
-export const barColors = (bars) => [...new Set(bars.map((b) => b.color).filter(Boolean))];
-
 // Which colour the task's name takes (matches the legend's "Task text").
 // Enhanced: a task whose plan ends at a time of day is overdue from that moment (`now`), not from the next day.
 export function taskStatus(t, today, now = today) {
@@ -423,25 +421,27 @@ export function taskStatus(t, today, now = today) {
 
 const MIN_W = 5;
 
-// Bars for one task: [{ kind: "plan" | "actual" | "progress", x, w }]. Inclusive end dates (a timed range ends at its
-// exact instant). A task with several planned or actual ranges gets one bar per range, all in the same row.
+// Bars for one task: [{ kind: "plan" | "actual", x, w }]. Inclusive end dates (a timed range ends at its exact instant).
+// A task with several planned or actual ranges gets one bar per range. `mode`: see lanes.js.
 // `squeezed`: part of the bar is non-working time hidden by the hour scale.
 export function barsFor(t, axis, mode, opts, today) {
   const out = [];
+  const box = (x, end) => ({ x, w: Math.max(MIN_W, end - x) });
   const span = (a, stop, timed) => {
-    const x = axis.x(a);
-    const w = Math.max(MIN_W, axis.x(stop) - x);
-    return timed && axis.hiddenIn?.(+a, +stop) ? { x, w, squeezed: true } : { x, w };
+    const b = box(axis.x(a), axis.x(stop));
+    return timed && axis.hiddenIn?.(+a, +stop) ? { ...b, squeezed: true } : b;
   };
   if (mode !== "actual") {
     planSegsOf(t).forEach((s, seg) => out.push({ kind: "plan", seg, timed: !!s.timed, ...span(s.start, segStop(s), !!s.timed) }));
   }
   if (mode !== "planned") {
     factSegsOf(t).forEach((s, seg) => {
-      let stop;
-      if (s.timed) stop = s.open ? Math.max(+s.end, +s.start) : +s.end;
-      else stop = (s.open ? (today > s.start ? +today : +s.start) : +s.end) + DAY;
-      out.push({ kind: s.open && opts.progress ? "progress" : "actual", seg, fact: true, open: !!s.open, timed: !!s.timed, ...span(s.start, stop, !!s.timed) });
+      let geo;
+      if (s.timed) geo = span(s.start, s.open ? Math.max(+s.end, +s.start) : +s.end, true);
+      // Started, not finished: up to the "now" line (only on screen; the note keeps its empty end date).
+      else if (s.open && today >= s.start) geo = box(axis.x(s.start), axis.todayX);
+      else geo = span(s.start, (s.open ? +s.start : +s.end) + DAY, false);
+      out.push({ kind: "actual", seg, fact: true, open: !!s.open, timed: !!s.timed, ...geo });
     });
   }
   return out;
@@ -499,27 +499,82 @@ export function headerShapes(axis, headH, pick) {
   return { lines, texts, tier };
 }
 
-// Every bar (plus the % label on progress bars) for a list of rows, in row-relative coordinates:
-// `row` is the index into `tasks`, `y` is measured from the top of that row.
-export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius = null }) {
-  const barH = rowH - barTop * 2;
+// Progress as a number: at most this size (px), smaller in a thin bar, never below MIN.
+const PCT_PX = 11;
+const PCT_MIN_PX = 8;
+export const ALERT_W = 12; // the warning icon
+const ALERT_GAP = 2;
+
+// Every bar for a list of rows, in row-relative coordinates: `row` is the index into `tasks`, `y` is measured from the
+// top of that row. Besides its box a bar can carry
+//   fill    px from its left edge filled with the progress colour (a share of the bar's length, not a date)
+//   label   the progress number { text, x, y, w, px, inside }: in the middle of the bar, or beside it when it is too short
+//   alert   "delay" | "overdue": outlined in the warning colour; the first such bar also has iconX, iconY
+// A task with progress but no actual dates has no actual bar; it gets a { kind: "note" } entry holding only the label.
+export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius = null, barH = rowH - barTop * 2, planH, actualH, gap, now = today }) {
   const out = [];
+  const lanes = barLanes(mode, { rowH, barH, planH, actualH, gap });
+  const showPct = opts.progress && opts.progressText !== false;
   tasks.forEach((t, row) => {
-    for (const b of barsFor(t, axis, mode, opts, today)) {
-      const inset = b.kind === "progress" ? barH * 0.12 : 0;
-      const bar = { row, id: t.id, kind: b.kind, seg: b.seg, fact: !!b.fact, open: !!b.open, timed: !!b.timed, squeezed: !!b.squeezed, color: t.color ?? null, x: b.x, y: barTop + inset, w: b.w, h: barH - inset * 2, rx: Math.min(radius ?? 5, barH / 2) };
-      if (b.kind === "progress" && b.w >= 44 && t.progress) bar.label = { x: b.x + b.w / 2, y: rowH / 2, text: `${t.progress}%` };
-      out.push(bar);
+    const pct = opts.progress ? t.progress : null;
+    const mine = barsFor(t, axis, mode, opts, today).map((b) => {
+      const lane = lanes[b.kind];
+      return { row, id: t.id, kind: b.kind, seg: b.seg, fact: !!b.fact, open: !!b.open, timed: !!b.timed, squeezed: !!b.squeezed, color: t.color ?? null, x: b.x, y: lane.y, w: b.w, h: lane.h, rx: Math.min(radius ?? 5, lane.h / 2) };
+    });
+    const facts = mine.filter((b) => b.fact);
+
+    // Warnings: on the actual bars, or on the planned ones when nothing has been started (or only plans are shown).
+    const alert = taskAlerts(t, today, now)[0];
+    const flagged = !alert ? [] : facts.length ? facts : mine.filter(() => mode !== "actual");
+    for (const b of flagged) b.alert = alert.level;
+    if (flagged.length) {
+      const b = flagged[0];
+      b.iconX = Math.max(0, b.x - ALERT_W - ALERT_GAP);
+      b.iconY = b.y + b.h / 2 - ALERT_W / 2;
     }
+
+    // Progress: this share of the actual bars' whole length, from the left (across the ranges when there are several).
+    if (pct != null) {
+      let left = (facts.reduce((a, b) => a + b.w, 0) * pct) / 100;
+      for (const b of facts) { b.fill = Math.min(b.w, left); left = Math.max(0, left - b.fill); }
+    }
+    if (pct != null && showPct) {
+      const text = `${pct}%`;
+      const beside = (after, before, lane) => {
+        const w = text.length * PCT_PX * 0.66;
+        const x = after + 5 + w <= axis.width ? after + 5 : Math.max(0, before - 5 - w - (alert ? ALERT_W + ALERT_GAP : 0));
+        return { text, x, y: lane.y + lane.h / 2, w, px: PCT_PX, inside: false };
+      };
+      if (facts.length) {
+        const b = facts.reduce((a, x) => (x.w > a.w ? x : a));
+        const px = Math.max(PCT_MIN_PX, Math.min(PCT_PX, b.h - 3));
+        const w = text.length * px * 0.66;
+        if (b.w >= w + 6 && b.h >= PCT_MIN_PX) b.label = { text, x: b.x + b.w / 2, y: b.y + b.h / 2, w, px, inside: true };
+        else { const last = facts[facts.length - 1]; last.label = beside(last.x + last.w, facts[0].x, last); }
+      } else if (mode !== "planned" && t.datePlannedStart) {
+        const plans = mine.filter((b) => b.kind === "plan");
+        const at = plans.length ? null : axis.x(t.datePlannedStart); // "actual" mode: no bar to put it beside
+        const lane = plans.length ? lanes.plan : lanes.actual;
+        const label = plans.length ? beside(Math.max(...plans.map((b) => b.x + b.w)), plans[0].x, lane) : beside(at, at, lane);
+        mine.push({ row, id: t.id, kind: "note", x: label.x, y: lane.y, w: 0, h: lane.h, rx: 0, color: null, label });
+      }
+    }
+    out.push(...mine);
   });
   return out;
 }
+
+// The outer edges of a bar with everything drawn beside it.
+const barStart = (b) => Math.min(b.x, b.iconX ?? b.x, b.label && !b.label.inside ? b.label.x : b.x);
+const barEnd = (b) => Math.max(b.x + b.w, b.label && !b.label.inside ? b.label.x + b.label.w : -Infinity);
 
 // ---- Tag labels --------------------------------------------------------------------------------------------------------
 // A small tag icon and the task's tags sit just beyond the end of its bars (or before the start when there is no room),
 // quiet enough not to compete with the bars. The full list is in the tooltip.
 export const TAG_ICON_D = "M1.5 1.5h4.6l4.4 4.4a1 1 0 0 1 0 1.4L7.3 10.5a1 1 0 0 1-1.4 0L1.5 6.1zM4.2 3.4a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z";
 export const TAG_ICON_W = 13;
+// Warning triangle with "!", 12 x 12.
+export const ALERT_ICON_D = "M6 .8 11.6 11H.4zM5.4 4.2v3.6h1.2V4.2zM5.4 8.6v1.2h1.2V8.6z";
 
 // A tag's own hue, the same everywhere for the same word.
 export function tagHue(tag) {
@@ -536,8 +591,8 @@ export function tagLabels(tasks, bars, axis, measure = (t, px) => t.length * px 
     if (!t.tags?.length) continue;
     const mine = bars.filter((b) => b.id === t.id);
     if (!mine.length) continue;
-    const start = Math.min(...mine.map((b) => b.x));
-    const end = Math.max(...mine.map((b) => b.x + b.w));
+    const start = Math.min(...mine.map(barStart));
+    const end = Math.max(...mine.map(barEnd));
     const shown = t.tags.slice(0, 3);
     const text = shown.join(" \u00b7 ") + (t.tags.length > shown.length ? ` +${t.tags.length - shown.length}` : "");
     const w = TAG_ICON_W + Math.ceil(measure(text, px, false));

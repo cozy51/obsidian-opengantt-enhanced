@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { buildTasks, parseDuration, readMarkers, readBlockOptions, normalizeYaml } from "../src/model.js";
-import { makeAxis, barsFor, bodyBars, markerShapes, weekendSpans, barColors, DAY } from "../src/timeline.js";
+import { makeAxis, barsFor, bodyBars, markerShapes, weekendSpans, DAY } from "../src/timeline.js";
 import { buildColumns, cellText, plannedDays } from "../src/columns.js";
 import { layoutChart, buildImageSvg, buildPrintPages } from "../src/export.js";
 
@@ -51,7 +51,7 @@ assert.ok(!own.planDerived);
 assert.equal(iso(mid.datePlannedEnd), "2026-11-06");        // rolls up through several levels
 assert.equal(iso(deep.datePlannedStart), "2026-11-02");
 assert.equal(deep.factOpen, false);                         // every subtask with a plan is finished
-assert.equal(deep.progress, 100);
+assert.equal(deep.progress, null);                          // no progress of its own
 assert.equal(buildTasks([{ label: "p", children: [{ label: "empty" }] }], today)[0].planSegs.length, 0); // nothing to roll up
 
 // ---- manual progress
@@ -62,9 +62,9 @@ const [p1, p2, p3, p4] = buildTasks([
   { label: "d", progress: "lots" },
 ], today);
 assert.equal(p1.progress, 40);
-assert.equal(p2.progress, 60);                              // overrides the calculated 100
+assert.equal(p2.progress, 60);                              // as entered
 assert.equal(p3.progress, 100);                             // clamped
-assert.equal(p4.progress, 0);                               // unreadable: ignored
+assert.equal(p4.progress, null);                               // unreadable: ignored
 assert.equal(p1.extra.progress, undefined);                 // not a custom column any more
 const cols = buildColumns([p1, p4]);
 const progressCol = cols.find((c) => c.id === "progress");
@@ -114,7 +114,6 @@ assert.equal(weekendSpans(axis, { weekends: false }).length, 0);
 const colourful = buildTasks([{ label: "c", plan: ["2026-09-07", "2026-09-12"], fact: ["2026-09-07", "2026-09-10"], color: "#e06c75" }, { label: "plain", plan: ["2026-09-07", "2026-09-12"] }], today);
 const bars = bodyBars(colourful, makeAxis(colourful, today, "day", 3), "both", { progress: true }, today, { rowH: 40, barTop: 7 });
 assert.deepEqual(bars.map((b) => b.color), ["#e06c75", "#e06c75", null]);
-assert.deepEqual(barColors(bars), ["#e06c75"]);
 
 // ---- export: marker, weekend shading and colour appear, and the SVG stays well-formed
 const colDefs = buildColumns(colourful);
@@ -122,7 +121,7 @@ const model = layoutChart({ tasks: colourful, columns: colDefs.slice(0, 2), scal
 const svg = buildImageSvg(model, { title: "T", legend: true }).svg;
 assert.ok(svg.includes('stroke-dasharray="5 3"') && svg.includes("Far"));
 assert.ok(svg.includes('fill-opacity="0.06"'));                      // weekend shading
-assert.ok(svg.includes('fill="#e06c75"') && svg.includes("hatch-0"));
+assert.ok(svg.includes('fill="#e06c75"') && svg.includes("<pattern"));
 assert.ok(svg.includes(">Marker<"));                                 // legend entry
 const tags = svg.match(/<\/?[a-zA-Z][^>]*>/g);
 const stack = [];

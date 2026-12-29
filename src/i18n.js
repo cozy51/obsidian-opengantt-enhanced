@@ -13,7 +13,7 @@ const en = {
   "tb.edit": "Edit",
   "tb.today": "Today",
   "tb.day": "Day", "tb.week": "Week", "tb.month": "Month", "tb.year": "Year",
-  "tb.planned": "Plan", "tb.actual": "Actual", "tb.both": "Both",
+  "tb.planned": "Plan", "tb.actual": "Actual", "tb.split": "Both (stacked)", "tb.overlay": "Both (overlaid)",
   "tb.fullscreen": "Full screen", "tb.exitFullscreen": "Exit full screen",
   "tb.settings": "Settings",
   "tb.more": "More",
@@ -50,11 +50,10 @@ const en = {
   "tip.sortedNoDrag": "Clear sorting and filtering to reorder by dragging",
 
   // legend
-  "lg.bars": "Bars", "lg.planned": "Planned", "lg.actual": "Actual (striped, over planned)",
-  "lg.actualShort": "Actual",
-  "lg.progress": "Progress (started, no end - to today)", "lg.today": "Today", "lg.marker": "Marker (deadline, holiday...)",
+  "lg.planned": "Planned", "lg.actual": "Actual",
+  "lg.progress": "Progress", "lg.delay": "Delayed", "lg.overdue": "Overdue", "lg.today": "Today", "lg.more": "More", "lg.less": "Less", "lg.marker": "Marker (deadline, holiday...)",
   "lg.markerShort": "Marker",
-  "lg.text": "Task text", "lg.note1": "A one-date actual, ", "lg.note2": ", shows as a progress bar from that date to today.",
+  "lg.text": "Task text", "lg.note1": "A one-date actual, ", "lg.note2": ", is work still in progress: its bar runs from that date to now.",
   "lg.saturday": "Saturday", "lg.sunday": "Sunday / holiday", "lg.companyHoliday": "Company holiday",
 
   // status
@@ -72,7 +71,9 @@ const en = {
   // tooltip
   "tip.planned": "Planned", "tip.actual": "Actual", "tip.dates": "Dates", "tip.fromSubtasks": "from subtasks",
   "tip.progress": "Progress", "tip.todayWord": "today", "tip.days": "{n} day", "tip.daysPl": "{n} days",
-  "tip.openProgress": "{start} – today ({n} days), {p}% of plan",
+  "tip.planStart": "Planned start", "tip.planEnd": "Planned end", "tip.actualStart": "Actual start", "tip.actualEnd": "Actual end",
+  "tip.status": "Status", "tip.startGap": "Start vs plan", "tip.endGap": "End vs plan", "tip.over": "{d} past the plan", "tip.statusWhy": "{s} ({a})",
+  "al.overdue": "past the planned end", "al.notStarted": "past the planned start", "al.lateStart": "started late", "al.lateEnd": "finished late", "al.sep": ", ",
 
   // header menu / columns panel
   "hm.hide": "Hide \"{label}\"", "hm.left": "Move left", "hm.right": "Move right",
@@ -92,7 +93,7 @@ const en = {
   "ex.toVault": "Save into the vault, next to this note",
   "ex.note": "Print and exports show the whole chart with the rows and columns you have now. To make a PDF, choose Save as PDF in the print dialog. CSV lists every task and the columns shown in the table.",
   "ex.task": "Task", "ex.level": "Level",
-  "ex.viewPlanned": "Planned", "ex.viewActual": "Actual", "ex.viewBoth": "Planned and actual", "ex.scale": "{s} scale",
+  "ex.viewPlanned": "Planned", "ex.viewActual": "Actual", "ex.scale": "{s} scale",
 
   // theme panel
   "th.title": "Theme", "th.custom": "Custom CSS", "th.upload": "Upload .css…", "th.template": "Template", "th.clear": "Clear",
@@ -108,7 +109,7 @@ const en = {
   "cm.deleteConfirm": "Delete \"{name}\" and its {n} subtasks?",
   "cm.newTask": "New task",
   "qe.title": "Edit task", "qe.name": "Name", "qe.planned": "Planned", "qe.actual": "Actual", "qe.start": "Start", "qe.end": "End",
-  "qe.progress": "Progress", "qe.auto": "auto", "qe.color": "Colour", "qe.details": "More…", "qe.save": "Save", "qe.cancel": "Cancel",
+  "qe.progress": "Progress", "qe.auto": "none", "qe.color": "Colour", "qe.details": "More…", "qe.save": "Save", "qe.cancel": "Cancel",
   "qe.delete": "Delete", "qe.multi": "This task has several ranges; use More… to edit them.", "qe.open": "open (to today)",
   "dr.days": "{n} days", "dr.day": "{n} day",
 
@@ -138,7 +139,7 @@ const en = {
   "tb.hour": "Hour", "tip.timeSettings": "Hour scale settings (ticks, snapping, working hours)", "tip.now": "Scroll so now is in the middle",
   "dur.d": "{n} d", "dur.h": "{n} h", "dur.m": "{n} min", "dur.sep": " ",
   "tip.planDur": "Planned time", "tip.actualDur": "Actual time", "tip.working": "{e} elapsed, {w} working",
-  "tip.startDiff": "Start", "tip.endDiff": "End", "tip.durDiff": "Duration", "tip.later": "{d} later", "tip.earlier": "{d} earlier", "tip.longer": "{d} longer", "tip.shorter": "{d} shorter", "tip.same": "as planned", "tip.vsPlan": "Against plan",
+  "tip.durDiff": "Duration", "tip.later": "{d} later", "tip.earlier": "{d} earlier", "tip.longer": "{d} longer", "tip.shorter": "{d} shorter", "tip.same": "as planned",
   "tip.nowWord": "now", "tip.squeezed": "Partly in hidden non-working hours",
   // Enhanced: a long empty stretch cut out of the time axis
   "gap.y": "{n} yr", "gap.mo": "{n} mo", "gap.d": "{n} d", "gap.sep": " ",
@@ -178,11 +179,11 @@ const en = {
   "ve.cantRead": "The YAML can't be read yet.", "ve.fixIt": "Fix it in the YAML tab, then come back here. Nothing has been changed.",
   "ve.empty": "the chart is empty",
   "ve.settings": "Chart settings", "ve.title": "Title", "ve.titlePh": "Defaults to the note name", "ve.scale": "Scale", "ve.show": "Show",
-  "ve.planned": "Planned", "ve.actual": "Actual", "ve.both": "Both",
+  "ve.planned": "Planned", "ve.actual": "Actual", "ve.both": "Default (from the settings)", "ve.split": "Both (stacked)", "ve.overlay": "Both (overlaid)",
   "ve.height": "Height (px)", "ve.padding": "Padding (days)", "ve.nameColors": "Name colours", "ve.ncTree": "By branch (family colours)",
   "ve.ncStatus": "By status", "ve.ncNone": "None", "ve.table": "Table", "ve.tableSaved": "Use my saved layout", "ve.tableShow": "Always show",
   "ve.tableHide": "Hide", "ve.sortBy": "Sort rows by", "ve.sortOrder": "Sort order",
-  "ve.hatch": "Striped actual bars", "ve.progressBars": "Progress bars", "ve.weekends": "Shade weekends", "ve.tagLabels": "Tags on bars",
+  "ve.hatch": "Stripes on actual bars", "ve.progressBars": "Progress inside actual bars", "ve.weekends": "Shade weekends", "ve.tagLabels": "Tags on bars",
   "ve.startCollapsed": "Start collapsed", "ve.chooseCols": "Choose which columns this chart shows",
   "ve.markers": "Markers ({n})", "ve.markerDate": "Marker date", "ve.markerLabel": "Label (Deadline, Holiday...)", "ve.markerLabelAria": "Marker label",
   "ve.removeMarker": "Remove marker", "ve.addMarker": "+ Add marker", "ve.addMarkerTip": "Add a dated line for a deadline or holiday",
@@ -195,7 +196,7 @@ const en = {
   "ve.up": "Move up", "ve.down": "Move down", "ve.outdent": "Outdent (make it a sibling of its parent)", "ve.indent": "Indent (make it a subtask of the task above)",
   "ve.subtask": "+ Subtask", "ve.subtaskTip": "Add a subtask", "ve.below": "+ Below", "ve.belowTip": "Add a task below",
   "ve.duplicate": "Duplicate", "ve.duplicateTip": "Duplicate this task and its subtasks", "ve.delete": "Delete", "ve.deleteTip": "Delete this task and its subtasks",
-  "ve.name": "Name", "ve.progress": "Progress", "ve.progressPh": "auto, or 60%", "ve.progressHint": "Leave empty to calculate",
+  "ve.name": "Name", "ve.progress": "Progress", "ve.progressPh": "60%", "ve.progressHint": "0–100%. Not worked out from the dates",
   "ve.barColor": "Bar colour", "ve.clear": "Clear", "ve.clearTip": "Use the default colour", "ve.tags": "Tags", "ve.notes": "Notes",
   "ve.customFields": "Custom fields (each becomes a table column)", "ve.addField": "+ Add field", "ve.addFieldTip": "Add a custom field such as owner or cost",
   "ve.untitled": "(untitled)", "ve.tasks": "Tasks", "ve.addTask": "+ Add task", "ve.addTaskTip": "Add a task at the end", "ve.noTasks": "No tasks yet. Add one to start.",
@@ -207,7 +208,7 @@ const ja = {
   "tb.edit": "編集",
   "tb.today": "今日",
   "tb.day": "日", "tb.week": "週", "tb.month": "月", "tb.year": "年",
-  "tb.planned": "予定", "tb.actual": "実績", "tb.both": "予定・実績",
+  "tb.planned": "予定", "tb.actual": "実績", "tb.split": "予定・実績（上下）", "tb.overlay": "予定・実績（重ね合わせ）",
   "tb.fullscreen": "全画面", "tb.exitFullscreen": "全画面終了",
   "tb.settings": "設定",
   "tb.more": "詳細",
@@ -243,11 +244,10 @@ const ja = {
   "tip.dragRow": "ドラッグで並べ替え",
   "tip.sortedNoDrag": "ドラッグで並べ替えるには、並べ替えと検索を解除してください",
 
-  "lg.bars": "バー", "lg.planned": "予定", "lg.actual": "実績（斜線、予定に重ねて表示）",
-  "lg.actualShort": "実績",
-  "lg.progress": "進捗（開始済み・終了日なし、今日まで）", "lg.today": "今日", "lg.marker": "マーカー（締切・休日など）",
+  "lg.planned": "予定", "lg.actual": "実績",
+  "lg.progress": "進捗率", "lg.delay": "遅延", "lg.overdue": "期限超過", "lg.today": "本日", "lg.more": "詳細", "lg.less": "閉じる", "lg.marker": "マーカー（締切・休日など）",
   "lg.markerShort": "マーカー",
-  "lg.text": "タスク名の色", "lg.note1": "日付が1つだけの実績 ", "lg.note2": " は、その日から今日までの進捗バーで表示されます。",
+  "lg.text": "タスク名の色", "lg.note1": "日付が1つだけの実績 ", "lg.note2": " は進行中を表し、その日から現在までの実績バーで表示されます。",
   "lg.saturday": "土曜日", "lg.sunday": "日曜日・祝日", "lg.companyHoliday": "会社休日",
 
   "st.idle": "未着手", "st.progress": "進行中", "st.overdue": "期限超過", "st.done": "完了", "st.late": "遅延完了",
@@ -261,8 +261,10 @@ const ja = {
   "cell.ongoing": "進行中", "cell.onTime": "予定通り", "cell.days": "{n}日",
 
   "tip.planned": "予定", "tip.actual": "実績", "tip.dates": "日付", "tip.fromSubtasks": "子タスクから算出",
-  "tip.progress": "進捗", "tip.todayWord": "今日", "tip.days": "{n}日間", "tip.daysPl": "{n}日間",
-  "tip.openProgress": "{start} – 今日（{n}日間）、予定の{p}%",
+  "tip.progress": "進捗率", "tip.todayWord": "今日", "tip.days": "{n}日間", "tip.daysPl": "{n}日間",
+  "tip.planStart": "予定開始日", "tip.planEnd": "予定終了日", "tip.actualStart": "実績開始日", "tip.actualEnd": "実績終了日",
+  "tip.status": "タスク状態", "tip.startGap": "開始日の差", "tip.endGap": "終了日の差", "tip.over": "{d}超過", "tip.statusWhy": "{s}（{a}）",
+  "al.overdue": "予定終了日を超過", "al.notStarted": "予定開始日を超過", "al.lateStart": "開始遅れ", "al.lateEnd": "終了遅れ", "al.sep": "・",
 
   "hm.hide": "「{label}」を非表示", "hm.left": "左へ移動", "hm.right": "右へ移動",
   "hm.asc": "昇順で並べ替え", "hm.desc": "降順で並べ替え", "hm.fit": "幅を文字に合わせる", "hm.choose": "表示列を選択…",
@@ -280,7 +282,7 @@ const ja = {
   "ex.toVault": "このノートと同じ場所に保存",
   "ex.note": "印刷と出力には、現在の行と列でチャート全体が含まれます。PDFにするには印刷ダイアログで「PDFとして保存」を選びます。CSVにはすべてのタスクと表示中の列が含まれます。",
   "ex.task": "タスク", "ex.level": "階層",
-  "ex.viewPlanned": "予定", "ex.viewActual": "実績", "ex.viewBoth": "予定・実績", "ex.scale": "{s}単位",
+  "ex.viewPlanned": "予定", "ex.viewActual": "実績", "ex.scale": "{s}単位",
 
   "th.title": "テーマ", "th.custom": "カスタムCSS", "th.upload": ".cssを読み込む…", "th.template": "テンプレート", "th.clear": "クリア",
   "th.placeholder": "/* ここにCSSを貼り付けるか、.cssファイルを読み込みます */",
@@ -294,7 +296,7 @@ const ja = {
   "cm.deleteConfirm": "「{name}」と子タスク{n}件を削除しますか？",
   "cm.newTask": "新しいタスク",
   "qe.title": "タスクの編集", "qe.name": "タスク名", "qe.planned": "予定", "qe.actual": "実績", "qe.start": "開始", "qe.end": "終了",
-  "qe.progress": "進捗", "qe.auto": "自動", "qe.color": "色", "qe.details": "詳細…", "qe.save": "保存", "qe.cancel": "キャンセル",
+  "qe.progress": "進捗", "qe.auto": "未入力", "qe.color": "色", "qe.details": "詳細…", "qe.save": "保存", "qe.cancel": "キャンセル",
   "qe.delete": "削除", "qe.multi": "複数の期間があります。「詳細…」から編集してください。", "qe.open": "進行中（今日まで）",
   "dr.days": "{n}日間", "dr.day": "{n}日間",
 
@@ -323,7 +325,7 @@ const ja = {
   "tb.hour": "時間", "tip.timeSettings": "時間表示の設定（目盛り・スナップ・稼働時間）", "tip.now": "現在時刻が中央に来るようにスクロール",
   "dur.d": "{n}日", "dur.h": "{n}時間", "dur.m": "{n}分", "dur.sep": "",
   "tip.planDur": "予定作業時間", "tip.actualDur": "実績作業時間", "tip.working": "経過 {e}・稼働 {w}",
-  "tip.startDiff": "開始", "tip.endDiff": "終了", "tip.durDiff": "作業時間", "tip.later": "{d}遅れ", "tip.earlier": "{d}早い", "tip.longer": "{d}長い", "tip.shorter": "{d}短い", "tip.same": "予定通り", "tip.vsPlan": "予定との差",
+  "tip.durDiff": "作業時間", "tip.later": "{d}遅れ", "tip.earlier": "{d}早い", "tip.longer": "{d}長い", "tip.shorter": "{d}短い", "tip.same": "予定通り",
   "tip.nowWord": "現在", "tip.squeezed": "非表示の非稼働時間を含みます",
   // Enhanced: 時間軸から省略した長い空白期間
   "gap.y": "{n}年", "gap.mo": "{n}か月", "gap.d": "{n}日", "gap.sep": "",
@@ -361,11 +363,11 @@ const ja = {
   "ve.cantRead": "YAMLを読み込めません。", "ve.fixIt": "YAMLタブで修正してから戻ってください。何も変更されていません。",
   "ve.empty": "チャートが空です",
   "ve.settings": "チャートの設定", "ve.title": "タイトル", "ve.titlePh": "省略時はノート名", "ve.scale": "表示単位", "ve.show": "表示",
-  "ve.planned": "予定", "ve.actual": "実績", "ve.both": "予定・実績",
+  "ve.planned": "予定", "ve.actual": "実績", "ve.both": "既定（設定画面の表示モード）", "ve.split": "予定・実績（上下）", "ve.overlay": "予定・実績（重ね合わせ）",
   "ve.height": "高さ（px）", "ve.padding": "余白（日）", "ve.nameColors": "タスク名の色", "ve.ncTree": "系統ごと（ファミリーカラー）",
   "ve.ncStatus": "状態ごと", "ve.ncNone": "なし", "ve.table": "表", "ve.tableSaved": "保存した設定に従う", "ve.tableShow": "常に表示",
   "ve.tableHide": "非表示", "ve.sortBy": "並べ替えの基準", "ve.sortOrder": "並べ替えの順序",
-  "ve.hatch": "実績バーを斜線にする", "ve.progressBars": "進捗バー", "ve.weekends": "週末を網掛け", "ve.tagLabels": "バーの横にタグ",
+  "ve.hatch": "実績バーに斜線を重ねる", "ve.progressBars": "実績バー内に進捗率を表示", "ve.weekends": "週末を網掛け", "ve.tagLabels": "バーの横にタグ",
   "ve.startCollapsed": "折りたたんで開始", "ve.chooseCols": "このチャートで表示する列を指定する",
   "ve.markers": "マーカー（{n}）", "ve.markerDate": "マーカーの日付", "ve.markerLabel": "ラベル（締切、休日など）", "ve.markerLabelAria": "マーカーのラベル",
   "ve.removeMarker": "マーカーを削除", "ve.addMarker": "+ マーカー追加", "ve.addMarkerTip": "締切や休日を示す縦線を追加",
@@ -378,7 +380,7 @@ const ja = {
   "ve.up": "上へ移動", "ve.down": "下へ移動", "ve.outdent": "字上げ（親と同じ階層にする）", "ve.indent": "字下げ（上のタスクの子にする）",
   "ve.subtask": "+ 子タスク", "ve.subtaskTip": "子タスクを追加", "ve.below": "+ 下に追加", "ve.belowTip": "下にタスクを追加",
   "ve.duplicate": "複製", "ve.duplicateTip": "このタスクと子タスクを複製", "ve.delete": "削除", "ve.deleteTip": "このタスクと子タスクを削除",
-  "ve.name": "タスク名", "ve.progress": "進捗", "ve.progressPh": "自動、または 60%", "ve.progressHint": "空欄なら自動計算",
+  "ve.name": "タスク名", "ve.progress": "進捗", "ve.progressPh": "60%", "ve.progressHint": "0〜100%（日程からは計算しません）",
   "ve.barColor": "バーの色", "ve.clear": "クリア", "ve.clearTip": "既定の色に戻す", "ve.tags": "タグ", "ve.notes": "メモ",
   "ve.customFields": "独自項目（それぞれ表の列になります）", "ve.addField": "+ 項目追加", "ve.addFieldTip": "担当者や費用などの独自項目を追加",
   "ve.untitled": "（無題）", "ve.tasks": "タスク", "ve.addTask": "+ タスク追加", "ve.addTaskTip": "末尾にタスクを追加", "ve.noTasks": "タスクがありません。追加してください。",
