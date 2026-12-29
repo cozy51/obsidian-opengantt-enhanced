@@ -121,11 +121,11 @@ const ratio = (a, b2) => { const [x, y] = [lum(a), lum(b2)].sort((p, q) => q - p
 for (const t of THEMES.filter((x) => !x.obsidianOnly)) {
   assert.ok(ratio(t.vars["--og-fg"], t.vars["--og-bg"]) >= 7, `${t.id} text contrast`);
   assert.ok(ratio(t.vars["--og-on-accent"], t.vars["--og-accent"]) >= 4.5, `${t.id} accent button contrast`);
-  // graphics need 3:1. The Enhanced presets share the light planned / actual colours of the display spec, which on a
-  // light background can't reach it: there the progress and the warnings must.
+  // graphics need 3:1. The Enhanced presets share one light actual colour, which on a light background can't reach
+  // it: there the progress and the warnings must. The planned bar always does.
+  assert.ok(ratio(t.vars["--tsg-chart-bar-color-1"], t.vars["--og-bg"]) >= 3, `${t.id} planned bar contrast`);
   const spec = t.vars["--tsg-chart-bar-color-1"] === BAR_COLORS.plan;
   if (!spec) {
-    assert.ok(ratio(t.vars["--tsg-chart-bar-color-1"], t.vars["--og-bg"]) >= 3, `${t.id} planned bar contrast`);
     assert.ok(ratio(t.vars["--tsg-chart-bar-color-2"], t.vars["--og-bg"]) >= 3, `${t.id} actual bar contrast`);
   } else {
     assert.ok(ratio(BAR_COLORS.progress, t.vars["--og-bg"]) >= 3, `${t.id} progress contrast`);
