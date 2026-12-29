@@ -95,7 +95,7 @@ const dayText = (n) => (n == null ? "–" : plural(n));
 
 // The columns the table has always had come first and keep their exact widths.
 const BUILTIN = [
-  { id: "progress", label: "Progress", width: 70, get: (t) => (t.dateActualStart || t.progressSet != null ? `${t.progress}%` : "–"), raw: (t) => (t.dateActualStart || t.progressSet != null ? t.progress : "") },
+  { id: "progress", label: "Progress", width: 70, get: (t) => (t.progress != null ? `${t.progress}%` : "–"), raw: (t) => t.progress ?? "" },
   { id: "planStart", label: "Start planned", width: 92, get: (t) => fmtAt(t.datePlannedStart, planSegsOf(t)[0]?.timed), raw: (t) => isoAt(t.datePlannedStart, planSegsOf(t)[0]?.timed) },
   { id: "planEnd", label: "End planned", width: 92, get: (t) => fmtAt(t.datePlannedEnd, t.planEndTimed), raw: (t) => isoAt(t.datePlannedEnd, t.planEndTimed) },
   { id: "actualStart", label: "Start actual", width: 92, get: (t) => fmtAt(t.dateActualStart, factSegsOf(t)[0]?.timed), raw: (t) => isoAt(t.dateActualStart, factSegsOf(t)[0]?.timed) },

@@ -18,17 +18,19 @@ const rows = [
 ];
 const t = buildTasks(rows, today);
 assert.equal(t.length, 5);
-assert.equal(t[0].progress, 100);
+assert.equal(t[0].progress, null);                          // finished, but no progress entered: not taken for 100%
 assert.equal(t[1].parentId, t[0].id);
 assert.equal(iso(t[1].dateActualEnd), "2026-10-06");           // one-date fact runs to today
-assert.equal(t[2].progress, Math.round((6 / 16) * 100));         // 30 Sep -> 6 Oct of a 16-day plan
+assert.equal(t[2].progress, null);                               // nor worked out from the elapsed days
 assert.equal(t[3].datePlannedStart, null);
 assert.equal(iso(t[4].datePlannedEnd), "2027-01-18");            // single plan date = same-day end
 assert.equal(new Set(t.map((x) => x.id)).size, t.length);        // ids unique
 
-assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", height: 520, heightSet: false, maxHeight: null, padding: 7, hatch: true, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", modeSet: false, height: 520, heightSet: false, maxHeight: null, padding: 7, hatch: false, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
 assert.deepEqual(readBlockOptions({ scale: "week", mode: "plan", height: 9999, editable: true }),
-  { scale: "week", mode: "planned", height: 1600, heightSet: true, maxHeight: null, padding: 7, hatch: true, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+  { scale: "week", mode: "planned", modeSet: true, height: 1600, heightSet: true, maxHeight: null, padding: 7, hatch: false, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+for (const mode of ["split", "overlay", "both"]) assert.deepEqual([readBlockOptions({ mode }).mode, readBlockOptions({ mode }).modeSet], [mode, true]);
+assert.equal(readBlockOptions({ hatch: true }).hatch, true);
 console.log("model tests passed");
 assert.equal(readBlockOptions({ padding: 21 }).padding, 21);
 console.log("padding ok");

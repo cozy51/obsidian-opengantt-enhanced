@@ -118,7 +118,7 @@ assert.ok(lg.items.every((it) => it.x + it.w <= 300 || it.x === 0));
 const csv = buildCsv(tasks, shown.concat(cols.filter((c) => c.id === "key:owner")), today);
 const lines = csv.replace(/^\uFEFF/, "").split("\r\n");
 assert.equal(lines[0], "Task,Level,Progress,Start planned,End planned,Start actual,End actual,Owner");
-assert.equal(lines[1], '"Stage <1> & ""co""",1,100,2026-09-07,2026-09-12,2026-09-07,2026-09-14,"Sam, Jr."');
+assert.equal(lines[1], '"Stage <1> & ""co""",1,,2026-09-07,2026-09-12,2026-09-07,2026-09-14,"Sam, Jr."');
 assert.ok(lines[2].startsWith("Child,2,"));
 assert.equal(lines.length, 5);                                                   // header + 3 tasks + trailing newline
 assert.ok(csv.startsWith("\uFEFF"));

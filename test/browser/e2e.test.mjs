@@ -3,6 +3,7 @@
 // is not a test inside Obsidian itself.
 //
 //   npm run test:e2e
+//   E2E_SHARD=1/4 npm run test:e2e   (every 4th test; run the four shards side by side to finish sooner)
 import esbuild from "esbuild";
 import fs from "node:fs";
 import path from "node:path";
@@ -87,7 +88,10 @@ async function open(opts = {}) {
 }
 const note = (page) => page.evaluate(() => window.__note);
 const settle = (page) => page.waitForTimeout(150);
+const [shard, shards] = (process.env.E2E_SHARD ?? "1/1").split("/").map(Number);
+let nth = 0;
 async function test(name, fn) {
+  if (nth++ % shards !== shard - 1) return;
   try { await fn(); passed++; console.log(`  ok  ${name}`); }
   catch (e) { console.error(`  FAIL ${name}\n${e.stack}`); process.exitCode = 1; }
 }
@@ -96,10 +100,11 @@ await test("renders both charts with Japanese UI", async () => {
   const page = await open({ lang: "ja" });
   assert.equal(await page.locator(".epq-gantt-block").count(), 2);
   const bar = await page.locator(".epq-gantt-block").first().locator(".epq-gantt-toolbar").innerText();
-  for (const w of ["タスク追加", "編集", "今日", "日", "週", "月", "年", "予定", "実績", "予定・実績"]) assert.ok(bar.includes(w), `toolbar has ${w}: ${bar}`);
+  for (const w of ["タスク追加", "編集", "今日", "日", "週", "月", "年", "予定", "実績", "予定・実績（上下）", "予定・実績（重ね合わせ）"]) assert.ok(bar.includes(w), `toolbar has ${w}: ${bar}`);
   assert.ok(!bar.includes("Add task"));
-  // legend hidden by default in simple mode
-  assert.ok(await page.locator(".epq-gantt-legend").first().evaluate((e) => e.classList.contains("is-hidden")));
+  // the short legend, with the rest folded away
+  const legend = page.locator(".epq-gantt-legend").first();
+  assert.deepEqual((await legend.innerText()).split(/\n+/).map((x) => x.trim()).filter(Boolean), ["予定", "実績", "進捗率", "遅延", "期限超過", "本日", "詳細"]);
   // header weekday in Japanese
   const head = await page.locator(".epq-gantt-block").first().locator(".epq-head").innerText();
   assert.match(head, /[月火水木金土日]/);
@@ -139,7 +144,7 @@ await test("rename a task inline (double-click, Enter) keeps comments and other 
   await page.close();
 });
 
-// Today before Build's dates (12-16..12-24): otherwise its open actual draws a progress bar over the middle of the plan.
+// Today before Build's dates (12-16..12-24): a fixed day keeps the bars in view, whenever the tests run.
 const BEFORE_BUILD = "2026-12-12T09:00:00Z";
 await test("drag a bar moves both dates by whole days; undo/redo", async () => {
   const page = await open({ now: BEFORE_BUILD });
@@ -169,7 +174,7 @@ await test("drag a bar moves both dates by whole days; undo/redo", async () => {
 });
 
 await test("resize the right edge keeps the duration form", async () => {
-  const page = await open();
+  const page = await open({ now: BEFORE_BUILD });
   const bar = page.locator(".epq-gantt-block").first().locator('rect.is-draggable[data-task="r.0.0"]').first();
   const box = await bar.boundingBox();
   const ppd = await page.evaluate(() => window.__plugin.blocks.values().next().value.lastDraw.axis.ppd);
@@ -1235,6 +1240,166 @@ await test("Live Preview: clicking the empty space beside a chart doesn't reach 
   await page.evaluate(() => window.__plugin.unload());
   assert.ok((await hits(r.x + r.width + 200, mid)).includes("mousedown:cm-scroller"));
   await page.close();
+});
+
+// ---- planned, actual and progress ----------------------------------------------------------------------------------------
+const STATUS_NOTE = ["# 状況", "", "```gantt", "scale: day", "rows:",
+  "  - label: 進行中", "    plan: [2026-10-10, 2026-10-24]", "    fact: [2026-10-10]", "    progress: 60",
+  "  - label: 完了", "    plan: [2026-10-01, 2026-10-07]", "    fact: [2026-10-01, 2026-10-07]",
+  "  - label: 期限超過", "    plan: [2026-10-02, 2026-10-12]", "    fact: [2026-10-04]", "    progress: 50",
+  "  - label: 未着手", "    plan: [2026-10-13, 2026-10-20]", "    progress: 30",
+  "  - label: ゼロ", "    plan: [2026-10-08, 2026-10-18]", "    fact: [2026-10-08]", "    progress: 0",
+  "  - label: 満了", "    plan: [2026-10-08, 2026-10-10]", "    fact: [2026-10-08, 2026-10-12]", "    progress: 100",
+  "  - label: 日付なし",
+  "```", "", "おわり。"].join("\n");
+const ON_15 = "2026-10-15T03:00:00Z";
+const geo = (page, id) => page.evaluate((id) => {
+  const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
+  const g = [...document.querySelectorAll(`.epq-bar[data-task="${id}"]`)];
+  const of = (k) => g.filter((e) => e.classList.contains(`epq-bar-${k}`)).map((e) => ({ ...box(e), fill: getComputedStyle(e).fill, done: e.parentNode.querySelector(".epq-bar-done")?.getAttribute("width"), alert: e.parentNode.querySelector(".epq-bar-alert")?.getAttribute("class") ?? "", text: e.parentNode.querySelector(".epq-bar-label")?.textContent ?? "" }));
+  const row = document.querySelector(`.epq-row[data-task="${id}"]`);
+  return { plan: of("plan"), actual: of("actual"), row: box(row) };
+}, id);
+const modeBtn = (page, text) => page.locator(".epq-gantt-block").first().getByRole("button", { name: text, exact: true });
+
+await test("planned above actual by default; progress fills the entered share; warnings; every bar level with its table row", async () => {
+  const page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15 });
+  const at = [];
+  for (let i = 0; i < 7; i++) at.push(await geo(page, `r.${i}`));
+  const [run, done, over, idle, zero, full, none] = at;
+  assert.ok(run.plan[0].b <= run.actual[0].y + 0.01 && run.plan[0].h < run.actual[0].h, "planned above, a little thinner");
+  assert.equal(run.plan[0].fill, "rgb(144, 181, 210)");
+  assert.equal(run.actual[0].fill, "rgb(171, 217, 185)");
+  for (const g of at) for (const b of [...g.plan, ...g.actual]) assert.ok(b.y >= g.row.y - 0.5 && b.b <= g.row.b + 0.5, "inside its row");
+  for (const [g, p] of [[run, 60], [over, 50], [full, 100]]) {
+    assert.ok(Math.abs(Number(g.actual[0].done) - (g.actual[0].w * p) / 100) < 0.6, `${p}%: ${g.actual[0].done} of ${g.actual[0].w}`);
+    assert.equal(g.actual[0].text, `${p}%`);
+  }
+  assert.equal(zero.actual[0].done, undefined);
+  assert.equal(zero.actual[0].text, "0%");
+  assert.equal(done.actual[0].text, "", "an end date alone is not 100%");
+  assert.deepEqual([idle.actual.length, none.plan.length, none.actual.length], [0, 0, 0]);
+  assert.ok((await page.locator('.epq-barg[data-kind="note"]').allTextContents()).includes("30%"), "progress without an actual start: the number only");
+  const line = await page.evaluate(() => { const b = [...window.__plugin.blocks][0].lastDraw; return b.axis.todayX - b.axis.x(new Date("2026-10-10T00:00:00Z")); });
+  assert.ok(Math.abs(run.actual[0].w - line) < 0.6, "up to the today line");
+  assert.deepEqual([run, done, over, full].map((g) => /is-(\w+)/.exec(g.actual[0].alert)?.[1] ?? null), [null, null, "overdue", "delay"]);
+  assert.match(idle.plan[0].alert, /is-delay/);
+  assert.equal(await note(page), STATUS_NOTE, "drawing never touches the note");
+  await page.close();
+});
+
+await test("the four display modes switch at once, on every scale, and are still there after a restart", async () => {
+  let page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15 });
+  const kinds = async () => { const g = await geo(page, "r.0"); return [g.plan.length, g.actual.length]; };
+  await modeBtn(page, "予定").click();
+  assert.deepEqual(await kinds(), [1, 0]);
+  await modeBtn(page, "実績").click();
+  assert.deepEqual(await kinds(), [0, 1]);
+  await modeBtn(page, "予定・実績（重ね合わせ）").click();
+  for (const scale of ["時間", "日", "週", "月", "年"]) {
+    await modeBtn(page, scale).click();
+    const g = await geo(page, "r.1");
+    assert.ok(g.plan[0].y < g.actual[0].y && g.plan[0].b > g.actual[0].b, `${scale}: planned shows around the actual bar`);
+    assert.ok(Math.abs(g.plan[0].x - g.actual[0].x) < 0.6 && Math.abs(g.plan[0].w - g.actual[0].w) < 0.6);
+  }
+  // no waiting: closing Obsidian right after must not lose the mode
+  await modeBtn(page, "日").click();
+  await modeBtn(page, "実績").click();
+  await modeBtn(page, "予定・実績（重ね合わせ）").click();
+  const data = await page.evaluate(() => window.__data);
+  await page.close();
+  page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15, data });
+  assert.ok(await modeBtn(page, "予定・実績（重ね合わせ）").evaluate((e) => e.classList.contains("is-active")));
+  await page.close();
+});
+
+await test("old charts and settings: mode both, a saved \"both\", hidden legend", async () => {
+  const old = STATUS_NOTE.replace("scale: day", "scale: day\nmode: both");
+  let page = await open({ lang: "ja", note: old, now: ON_15, data: { legend: "auto", barHeight: 30, views: { "Notes/Plan.md#0": { mode: "both", legend: false } } } });
+  assert.ok(await modeBtn(page, "予定・実績（上下）").evaluate((e) => e.classList.contains("is-active")));
+  assert.ok(await page.locator(".epq-gantt-legend").first().evaluate((e) => e.classList.contains("is-hidden")), "hidden on this chart stays hidden");
+  assert.equal(await page.evaluate(() => window.__plugin.state.barHeight), 30);
+  await page.close();
+  page = await open({ lang: "ja", note: STATUS_NOTE.replace("scale: day", "scale: day\nmode: planned"), now: ON_15 });
+  assert.equal((await geo(page, "r.0")).actual.length, 0, "the YAML's mode wins over the default");
+  await page.close();
+});
+
+await test("Japanese tooltip: dates, progress, status and differences", async () => {
+  const page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15 });
+  const tip = async (id) => {
+    await page.mouse.move(2, 2);
+    await page.locator(`.epq-row[data-task="${id}"] .epq-nname`).hover();
+    await page.waitForSelector(".epq-gantt-tooltip.is-visible");
+    await settle(page);
+    return Object.fromEntries(await page.locator(".epq-gantt-tooltip.is-visible .epq-gantt-tip-row").evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => c.textContent))));
+  };
+  assert.deepEqual(await tip("r.2"), {
+    予定開始日: "2026/10/2（金）", 予定終了日: "2026/10/12（月）", 実績開始日: "2026/10/4（日）", 実績終了日: "進行中", 進捗率: "50%",
+    タスク状態: "進行中（予定終了日を超過・開始遅れ）", 開始日の差: "2日遅れ", 終了日の差: "3日超過",
+  });
+  const full = await tip("r.5");
+  assert.deepEqual([full["実績終了日"], full["タスク状態"], full["開始日の差"], full["終了日の差"]], ["2026/10/12（月）", "完了（終了遅れ）", "予定通り", "2日遅れ"]);
+  const none = await tip("r.6");
+  assert.deepEqual([none["予定開始日"], none["実績終了日"], none["進捗率"], none["タスク状態"], none["終了日の差"]], ["–", "–", "–", "未着手", "–"]);
+  await page.close();
+});
+
+await test("display settings apply at once and can be put back; the legend folds", async () => {
+  const page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15, data: { rowHeight: 44, colors: { grid: "#112233" } } });
+  await page.evaluate(() => { const t = window.__plugin.tabs[0]; document.body.appendChild(t.containerEl); t.display(); });
+  const item = (name) => page.locator(".setting-item").filter({ has: page.locator(".setting-item-name", { hasText: new RegExp(`^${name}$`) }) });
+  const names = await page.locator(".setting-item-name").allInnerTexts();
+  for (const n of ["予定の色", "実績の色", "進捗の色", "遅延警告の色", "期限超過警告の色", "本日ラインの色", "予定バーの高さ（px）", "実績バーの高さ（px）", "上下分離時のバーの間隔（px）", "進捗率の数値を表示", "凡例を表示", "デフォルトの表示モード", "表示設定を初期値に戻す"]) {
+    assert.equal(names.filter((x) => x === n).length, 1, n);
+  }
+  assert.equal(await item("進捗の色").locator("input").inputValue(), "#26834d", "the picker starts at the colour in use");
+  const put = (name, v) => item(name).locator("input, select").first().evaluate((e, v) => { if (e.type === "checkbox") e.checked = v; else e.value = v; e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); }, v).then(() => settle(page));
+  await put("実績の色", "#ffcc00");
+  assert.equal((await geo(page, "r.0")).actual[0].fill, "rgb(255, 204, 0)");
+  await put("予定バーの高さ（px）", "8");
+  await put("実績バーの高さ（px）", "20");
+  await put("上下分離時のバーの間隔（px）", "6");
+  let g = await geo(page, "r.0");
+  assert.ok(Math.abs(g.plan[0].h - 8) < 0.1 && Math.abs(g.actual[0].h - 20) < 0.1 && Math.abs(g.actual[0].y - g.plan[0].b - 6) < 0.1);
+  await put("進捗率の数値を表示", false);
+  assert.equal(await page.locator(".epq-bar-label").count(), 0);
+  await put("凡例を表示", false);
+  assert.ok(await page.locator(".epq-gantt-legend").evaluate((e) => e.classList.contains("is-hidden")));
+  await put("デフォルトの表示モード", "planned");
+  assert.equal((await geo(page, "r.0")).actual.length, 0);
+  await item("表示設定を初期値に戻す").locator("button").click();
+  await settle(page);
+  g = await geo(page, "r.0");
+  assert.equal(g.actual[0].fill, "rgb(171, 217, 185)");
+  assert.ok(Math.abs(g.plan[0].h - 12) < 0.1 && Math.abs(g.actual[0].h - 18) < 0.1);
+  assert.deepEqual(await page.evaluate(() => [window.__data.rowHeight, window.__data.colors.grid]), [44, "#112233"], "other settings stay");
+  const legend = page.locator(".epq-gantt-legend");
+  assert.ok(!(await legend.innerText()).includes("未着手"));
+  await legend.locator(".epq-lg-toggle").click();
+  assert.ok((await legend.innerText()).includes("未着手"));
+  await page.close();
+});
+
+await test("bars still drag when stacked and overlaid; the number and the fill follow", async () => {
+  for (const mode of ["split", "overlay"]) {
+    const page = await open({ lang: "ja", note: STATUS_NOTE, now: ON_15, data: { defaultMode: mode } });
+    const ppd = await page.evaluate(() => [...window.__plugin.blocks][0].lastDraw.axis.ppd);
+    const bar = page.locator('rect.epq-bar-actual[data-task="r.5"]');
+    const box = await bar.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + ppd * 1.1, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__note.includes("fact: [2026-10-09, 2026-10-13]"));
+    await settle(page);
+    const text = await note(page);
+    assert.equal(text.replace("fact: [2026-10-09, 2026-10-13]", "fact: [2026-10-08, 2026-10-12]"), STATUS_NOTE, `${mode}: nothing else changed`);
+    const g = await geo(page, "r.5");
+    assert.ok(Math.abs(g.actual[0].x - box.x - ppd) < 1);
+    assert.ok(Math.abs(Number(g.actual[0].done) - g.actual[0].w) < 0.6);
+    await page.close();
+  }
 });
 
 await browser.close();

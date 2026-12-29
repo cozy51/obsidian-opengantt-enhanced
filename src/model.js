@@ -95,25 +95,6 @@ export function factSegsOf(t) {
   return t.dateActualStart ? [{ start: t.dateActualStart, end: t.dateActualEnd ?? t.dateActualStart, open: !!t.factOpen }] : [];
 }
 
-// Planned working time elapsed, as a 0-99 percentage. Several ranges count only their own days.
-// A timed range counts against `now`; a date-only one against `today`, as it always has.
-function plannedElapsed(segs, today, now = today) {
-  let total = 0;
-  let done = 0;
-  for (const s of segs) {
-    if (s.timed) {
-      const len = +s.end - +s.start;
-      total += len;
-      done += Math.max(0, Math.min(len, +now - +s.start));
-      continue;
-    }
-    const len = s.end - s.start;
-    total += len;
-    done += Math.max(0, Math.min(len, Math.min(today, s.end) - s.start));
-  }
-  return Math.max(0, Math.min(99, Math.round((done / Math.max(1, total)) * 100)));
-}
-
 // Lets several ranges be written side by side, which plain YAML would reject:
 //   fact: [2026-09-15, 2026-09-16], [2026-10-14]
 // becomes the standard nested list the parser understands:
@@ -157,7 +138,8 @@ function readProgress(v) {
   return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
 }
 
-// Sets everything derived from a task's ranges: whole-task dates, open flag and progress.
+// Sets everything derived from a task's ranges: whole-task dates and open flag. Progress is only ever what was entered
+// (null = not entered): it is never worked out from the dates, nor set to 100 because the task has an end date.
 // Enhanced: planStop / factStop are the exclusive end instants (see datetime.js); planEndTimed / factEndTimed say
 // whether the range that ends last has a time of day; `timed` whether any range does.
 function lastEnding(segs) {
@@ -165,7 +147,7 @@ function lastEnding(segs) {
   for (const s of segs) if (!best || segStop(s) > segStop(best)) best = s;
   return best;
 }
-function finish(t, today, now = today) {
+function finish(t) {
   const { planSegs, factSegs } = t;
   const pl = lastEnding(planSegs);
   const fl = lastEnding(factSegs);
@@ -179,10 +161,7 @@ function finish(t, today, now = today) {
   t.factEndTimed = !!fl?.timed;
   t.timed = planSegs.some((s) => s.timed) || factSegs.some((s) => s.timed);
   t.factOpen = factSegs.length > 0 && factSegs[factSegs.length - 1].open;
-  let progress = 0;
-  if (t.dateActualStart && !t.factOpen) progress = 100;
-  else if (t.dateActualStart && planSegs.length) progress = plannedElapsed(planSegs, today, now);
-  t.progress = t.progressSet ?? progress;
+  t.progress = t.progressSet ?? null;
 }
 
 // A parent row with no dates of its own takes them from its subtasks: planned from the earliest planned
@@ -216,7 +195,7 @@ function rollUp(parent, kids, today, now = today) {
       parent.factDerived = true;
     }
   }
-  finish(parent, today, now);
+  finish(parent);
 }
 
 // Row keys the chart already uses. Any other scalar key becomes a custom table column.
@@ -260,9 +239,9 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
       id,
       parentId,
       name,
-      progress: 0,
+      progress: null,
       // Every range, sorted. planSegs: [{ start, end }]; factSegs: [{ start, end, open }], where an open
-      // range is a lone start date that runs to today (drawn as the progress bar).
+      // range is a lone start date that runs to now.
       planSegs: planSegments(row.plan),
       factSegs: factSegments(row.fact, today, now),
       progressSet: readProgress(row.progress),
@@ -275,7 +254,7 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
       order: out.length, // position in the YAML; ts-gantt must keep this order
       hasChildren: Array.isArray(row.children) && row.children.some((c) => c && typeof c === "object"),
     };
-    finish(task, today, now); // whole-task dates (earliest start to latest end), open flag, progress
+    finish(task); // whole-task dates (earliest start to latest end), open flag, progress
     out.push(task);
     if (Array.isArray(row.children)) buildTasks(row.children, today, id, out, depth + 1, now);
     if (task.hasChildren) rollUp(task, out.filter((c) => c.parentId === id), today, now);
@@ -284,7 +263,9 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
 }
 
 const SCALES = ["hour", "day", "week", "month", "year"];
-const MODES = { plan: "planned", planned: "planned", actual: "actual", fact: "actual", both: "both" };
+const MODES = { plan: "planned", planned: "planned", actual: "actual", fact: "actual", both: "both",
+  // Enhanced: planned and actual one above the other, or the actual bar in front of the planned one
+  split: "split", overlay: "overlay" };
 
 // `columns: [progress, owner]`, `columns: progress, owner`, or `columns: none`. null = not given.
 function readColumns(v) {
@@ -392,6 +373,7 @@ export function readTimeOptions(doc) {
 export function readBlockOptions(doc) {
   const scale = SCALES.includes(String(doc.scale)) ? String(doc.scale) : "day";
   const mode = MODES[String(doc.mode).toLowerCase()] ?? "both";
+  const modeSet = MODES[String(doc.mode).toLowerCase()] != null; // Enhanced: without `mode:` the settings' default applies
   const h = Number(doc.height);
   const height = Number.isFinite(h) ? Math.min(1600, Math.max(200, Math.round(h))) : 520;
   const heightSet = Number.isFinite(h); // Enhanced: a chart with its own height keeps it (fixed height)
@@ -402,7 +384,8 @@ export function readBlockOptions(doc) {
   const collapsed = doc.collapsed === true || doc.startCollapsed === true;
   const title = doc.title != null && String(doc.title).trim() ? String(doc.title).trim() : null;
   return {
-    scale, mode, height, heightSet, maxHeight, padding, hatch: doc.hatch !== false, progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
+    scale, mode, modeSet, height, heightSet, maxHeight, padding, hatch: doc.hatch === true, // stripes over the solid actual bar, only when asked for
+    progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
     // how the table colours task names: a family colour per branch, by status, or not at all
     nameColors: ["tree", "status", "none"].includes(doc.nameColors) ? doc.nameColors : "tree",
     tagLabels: doc.tagLabels !== false, // small tag labels beside the bars

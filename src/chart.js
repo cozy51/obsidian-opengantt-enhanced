@@ -1,7 +1,8 @@
 // Draws the whole Gantt chart (table + timeline) with plain DOM/SVG. No third-party chart library.
-import { makeAxis, gapLabels, zigzagPath, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, barColors, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, tagLabels, tagColor, TAG_ICON_D, ALERT_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
+import { inkOn, INK_DARK, INK_LIGHT } from "./lanes.js";
 import { t as tr, fmtDate, weekdayName, fmtTimeRange, fmtClock } from "./i18n.js";
 import { MINUTE, durationText, segStop } from "./datetime.js";
 import { paneWidths, thumbGeometry, posFromThumb, wheelDelta, isSideways, plainWheelSideways, clampScroll } from "./viewport.js";
@@ -168,8 +169,8 @@ function dragTextTimed(start, stop, open) {
 // scale. A timed range snaps to the chart's snap interval on the hour scale (to whole days on the others), through the
 // axis' own time(px), so hidden (compressed) hours are skipped correctly.
 // Nothing is written while dragging: ctx.onBarDrag(taskId, { fact, seg }, change) runs once on release, where change is
-// { dS, dE } in days (date-only) or { start, stop } in ms (timed).
-function enableBarDrag(rect, bar, task, axis, host, ctx) {
+// { dS, dE } in days (date-only) or { start, stop } in ms (timed). `place(x, w)` moves the bar with everything drawn on it.
+function enableBarDrag(rect, bar, place, task, axis, host, ctx) {
   const seg = (bar.fact ? factSegsOf(task) : planSegsOf(task))[bar.seg];
   const derived = bar.fact ? task.factDerived : task.planDerived;
   if (!seg || derived || !ctx.onBarDrag) return;
@@ -212,7 +213,7 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
     let moved = false;
     const label = html("div", "epq-drag-label", host);
     label.style.display = "none";
-    const place = (ev) => {
+    const placeLabel = (ev) => {
       const hb = host.getBoundingClientRect();
       label.style.left = `${Math.max(4, Math.min(hb.width - label.offsetWidth - 4, ev.clientX - hb.left + 12))}px`;
       label.style.top = `${Math.max(4, ev.clientY - hb.top - 34)}px`;
@@ -243,10 +244,10 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
         ne = stop0 + dE * DAY;
       }
       const x = axis.x(ns);
-      rect.setAttribute("x", x);
-      rect.setAttribute("width", Math.max(5, axis.x(ne) - x));
+      // an unfinished bar keeps ending at now, whichever way it is dragged
+      place(x, Math.max(5, (bar.open ? bx + bw : axis.x(ne)) - x));
       label.textContent = timed ? dragTextTimed(ns, ne, bar.open) : dragText(new Date(ns), new Date(+seg.end + dE * DAY), bar.open);
-      place(ev);
+      placeLabel(ev);
     };
     const up = (ev) => {
       doc.removeEventListener("pointermove", move);
@@ -258,13 +259,86 @@ function enableBarDrag(rect, bar, task, axis, host, ctx) {
       rect.classList.remove("is-dragging");
       const changed = ns !== start0 || ne !== stop0;
       if (moved && ev && changed) ctx.onBarDrag(task.id, { fact: bar.fact, seg: bar.seg }, timed ? { start: ns, stop: ne } : { dS, dE });
-      else if (moved) { rect.setAttribute("x", bx); rect.setAttribute("width", bw); }
+      else if (moved) place(bx, bw);
     };
-    const cancel = () => { ns = start0; ne = stop0; up(null); rect.setAttribute("x", bx); rect.setAttribute("width", bw); };
+    const cancel = () => { ns = start0; ne = stop0; up(null); place(bx, bw); };
     doc.addEventListener("pointermove", move);
     doc.addEventListener("pointerup", up);
     doc.addEventListener("pointercancel", cancel);
   });
+}
+
+// Draws one bar: the solid bar itself (the only part the pointer sees), and for an actual bar its progress, laid over it
+// from the left, then the outline and icon of a warning. Returns the bar's rect and a function that moves it all.
+function drawBar(bs, b, y0, { patternId, hatch }) {
+  const y = y0 + b.y;
+  const moves = [];
+  const g = svg("g", { class: `epq-barg${b.color ? " has-color" : ""}`, "data-kind": b.kind }, bs);
+  if (b.color) g.style.setProperty("--oge-task-color", b.color);
+  let rect = null;
+  if (b.kind !== "note") {
+    rect = svg("rect", { x: b.x, y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar epq-bar-${b.kind}${b.squeezed ? " is-squeezed" : ""}`, "data-task": b.id }, g);
+    moves.push((x, w) => { rect.setAttribute("x", x); rect.setAttribute("width", w); });
+    if (hatch && b.kind === "actual") {
+      const s = svg("rect", { x: b.x, y, width: b.w, height: b.h, rx: b.rx, class: "epq-bar-stripes" }, g);
+      s.style.fill = `url(#${patternId})`;
+      moves.push((x, w) => { s.setAttribute("x", x); s.setAttribute("width", w); });
+    }
+  }
+  const lab = b.label;
+  const text = (parent, cls, dx = 0, dy = 0) => {
+    const el = svg("text", { x: lab.x - dx, y: y0 + lab.y - dy, class: `epq-bar-label ${cls}`, ...(lab.inside ? { "text-anchor": "middle" } : {}) }, parent);
+    el.style.fontSize = `${lab.px}px`;
+    el.textContent = lab.text;
+    return el;
+  };
+  if (lab) {
+    const el = text(g, lab.inside ? "is-inside" : "is-beside");
+    const off = lab.x - b.x - b.w; // beside: a fixed distance from the bar's end
+    moves.push((x, w) => el.setAttribute("x", lab.inside ? x + w / 2 : x + w + off));
+  }
+  if (b.fill > 0) {
+    // A window over the left part of the bar: the same rounded shape in the progress colour, and the number once more in
+    // a colour that reads on it (so a number half on, half off the progress stays legible).
+    const share = b.fill / b.w;
+    const win = svg("svg", { x: b.x, y, width: b.fill, height: b.h, class: "epq-bar-done" }, g);
+    const done = svg("rect", { x: 0, y: 0, width: b.w, height: b.h, rx: b.rx, class: "epq-bar-progress" }, win);
+    const el = lab?.inside ? text(win, "is-inside is-on-progress", b.x, y) : null;
+    moves.push((x, w) => {
+      win.setAttribute("x", x);
+      win.setAttribute("width", w * share);
+      done.setAttribute("width", w);
+      el?.setAttribute("x", w / 2);
+    });
+  }
+  if (b.alert) {
+    const o = svg("rect", { x: b.x, y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar-alert is-${b.alert}` }, g);
+    moves.push((x, w) => { o.setAttribute("x", x); o.setAttribute("width", w); });
+    if (b.iconX != null) {
+      const at = (x) => `translate(${x} ${y0 + b.iconY})`;
+      const ic = svg("path", { d: ALERT_ICON_D, transform: at(b.iconX), "fill-rule": "evenodd", class: `epq-alert-icon is-${b.alert}` }, g);
+      moves.push((x) => ic.setAttribute("transform", at(Math.max(0, x + b.iconX - b.x))));
+    }
+  }
+  return { g, rect, place: (x, w) => { for (const f of moves) f(x, w); } };
+}
+
+// Dark or white for the numbers on the bars, from the colours as they ended up (theme, settings, custom CSS, the task's
+// own colour). Bars of one colour are measured once.
+function inkBars(bs) {
+  const css = bs.ownerDocument.defaultView?.getComputedStyle;
+  if (!css) return;
+  const seen = new Map();
+  for (const el of bs.querySelectorAll(".epq-bar-label.is-inside")) {
+    const g = el.closest(".epq-barg");
+    const on = el.classList.contains("is-on-progress");
+    const key = `${on}|${g.style.getPropertyValue("--oge-task-color")}`;
+    if (!seen.has(key)) {
+      const under = g.querySelector(on ? ".epq-bar-progress" : ".epq-bar");
+      seen.set(key, inkOn(css.call(bs.ownerDocument.defaultView, under).fill, on ? INK_LIGHT : INK_DARK));
+    }
+    el.style.fill = seen.get(key);
+  }
 }
 
 // Double-click a name to rename it in place. Enter keeps, Escape cancels, clicking away keeps.
@@ -343,7 +417,7 @@ function enableRowDrag(grip, task, index, body, scroller, rows, rowH, ctx) {
 //        onToggle(id), onReorder(id, slot), onHeaderMenu(event, column), scrollToToday:boolean,
 //        measure(text, px, bold), widths { name?, [columnId]? } (manual), onResize(id, px, final), onResetWidth(id),
 //        onHeaderClick(id), sort { id, dir }, nameColors Map(taskId -> css colour), scheme "dark"|"light",
-//        Enhanced: rowH, barH, barRadius, fontSize, ppd (fit-all override), holidays Map(iso -> {name, kind}),
+//        Enhanced: rowH, barH, planH, actualH, barGap, barRadius, fontSize, ppd (fit-all override), holidays Map(iso -> {name, kind}),
 //        shadeDays { saturday, sunday } | null, holidayNames, selectedId, scroll { left, top } (restore),
 //        onScroll(left, top), onSelect(id), onBarDrag, onBarOpen(id), onContextMenu(e, id), onRename(id, name),
 //        onRowDrop(id, gap) (null = rows can't be dragged right now), rowDragHint }
@@ -573,13 +647,7 @@ export function drawChart(host, ctx) {
   const defs = svg("defs", {}, bs);
   const pat = svg("pattern", { id: patternId, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
   svg("rect", { width: 3.5, height: 8, class: "epq-stripe" }, pat);
-  // A task with its own `color` gets a striped pattern in that colour.
-  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH: ROW, barTop, radius: ctx.barRadius });
-  const colorIds = new Map(barColors(bars).map((c, i) => [c, `${patternId}-c${i}`]));
-  for (const [color, id] of colorIds) {
-    const cp = svg("pattern", { id, patternUnits: "userSpaceOnUse", width: 8, height: 8, patternTransform: "rotate(45)" }, defs);
-    svg("rect", { width: 3.5, height: 8 }, cp).style.fill = color;
-  }
+  const bars = bodyBars(tasks, axis, mode, opts, today, { rowH: ROW, barTop, radius: ctx.barRadius, planH: ctx.planH, actualH: ctx.actualH, gap: ctx.barGap, now });
 
   if (ctx.shadeDays) {
     for (const d of days) svg("rect", { x: d.x, y: 0, width: d.w, height: bodyH, class: `epq-day epq-day-${d.kind}` }, bs);
@@ -636,23 +704,11 @@ export function drawChart(host, ctx) {
   }
 
   for (const b of bars) {
-    const y = b.row * ROW;
-    const attrs = { x: b.x, y: y + b.y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar epq-bar-${b.kind}`, "data-task": b.id };
-    if (b.kind === "actual") attrs.class += opts.hatch ? " is-hatched" : " is-solid";
-    if (b.squeezed) attrs.class += " is-squeezed"; // runs through hidden non-working time
-    const r = svg("rect", attrs, bs);
-    if (b.kind === "actual" && opts.hatch) r.style.fill = `url(#${b.color ? colorIds.get(b.color) : patternId})`;
-    if (b.color) {
-      if (b.kind === "plan") r.style.fill = b.color;
-      else {
-        r.style.stroke = b.color;
-        if (b.kind === "progress" || (b.kind === "actual" && !opts.hatch)) r.style.fill = b.color;
-      }
-    }
+    const { rect, place } = drawBar(bs, b, b.row * ROW, { patternId, hatch: opts.hatch });
     const task = byId.get(b.id);
-    if (task) enableBarDrag(r, b, task, axis, host, ctx);
-    if (b.label) svg("text", { x: b.label.x, y: y + b.label.y, "text-anchor": "middle", class: "epq-bar-label" }, bs).textContent = b.label.text;
+    if (rect && task) enableBarDrag(rect, b, place, task, axis, host, ctx);
   }
+  inkBars(bs);
 
   // Bars and empty timeline: click selects, double-click opens the quick editor, right-click the menu.
   const taskAt = (e) => e.target.closest?.("[data-task]")?.getAttribute("data-task");

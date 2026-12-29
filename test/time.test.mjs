@@ -118,7 +118,7 @@ assert.equal(iso(new Date(group.planStop)), "2026-12-24 00:00");
 const run = byName("Running"); // an open timed actual runs to now
 assert.equal(run.factOpen, true);
 assert.equal(iso(run.dateActualEnd), "2026-12-21 11:00");
-assert.equal(run.progress, 50); // 2 of 4 planned hours have passed
+assert.equal(run.progress, null); // 2 of 4 planned hours have passed, but no progress was entered
 assert.equal(taskStatus(byName("Check"), today, now), "idle");
 assert.equal(taskStatus(byName("Check"), today, U(2026, 12, 21, 12)), "overdue"); // overdue from the planned end time
 assert.equal(taskStatus(byName("Prep"), today, now), "late"); // finished 15 minutes late
@@ -217,7 +217,7 @@ for (const kind of ["image", "print"]) {
   const svg = kind === "print" ? buildPrintPages(model, { orientation: "landscape", uid: "t" }).join("") : buildImageSvg(model, { theme: "light", uid: "t" }).svg;
   assert.ok(!svg.includes("#f59e0b") && !svg.includes("Early marker"), kind);
   assert.ok(!/<(?:rect|line)[^>]* x1?="-/.test(svg), `${kind}: nothing left of the axis`);
-  assert.equal((svg.match(/<rect[^>]*rx="[^"]*" fill="#5aa6d6"/g) ?? []).length >= 2, true, "the bars in view are drawn");
+  assert.equal((svg.match(/<rect[^>]*rx="[^"]*" fill="#90b5d2"/g) ?? []).length >= 2, true, "the bars in view are drawn");
 }
 // tick interval
 for (const step of [5, 10, 15, 30, 60]) {

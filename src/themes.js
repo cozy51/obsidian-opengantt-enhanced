@@ -23,26 +23,31 @@ const pal = (scheme, [bg, surface, surface2, line, line2, fg, fg2, fg3, muted, a
   }),
 });
 
+// Enhanced: the bars' own colours (planned, actual, progress inside the actual bar) and the today line, shared by the
+// default preset and the Enhanced ones. The original themes keep their own; their progress is a darker actual bar.
+export const BAR_COLORS = { plan: "#90b5d2", actual: "#abd9b9", progress: "#26834d", delay: "#e5a23b", overdue: "#d84a4a", today: "#e13d47" };
+
 // chart colours: not started, overdue, completed, completed late, today line, planned bar, actual bar
 const chart = (idle, overdue, done, late, today, bar1, bar2) => ({
   "--tsg-not-started-fg-color": idle, "--tsg-overdue-fg-color": overdue, "--tsg-completed-fg-color": done,
   "--tsg-completed-late-fg-color": late, "--tsg-today-line-color": today, "--tsg-chart-bar-color-1": bar1, "--tsg-chart-bar-color-2": bar2,
+  "--oge-progress-color": bar2 === BAR_COLORS.actual ? BAR_COLORS.progress : `color-mix(in srgb, ${bar2} 50%, #000)`,
 });
 
 export const THEMES = [
   // Enhanced presets. "Match Obsidian" (below) is the default.
   { id: "oge-light", name: "Light", ja: "ライト", ...pal("light",
     ["#ffffff", "#f3f4f6", "#e5e7eb", "#d1d5db", "#e5e7eb", "#1f2937", "#374151", "#4b5563", "#9ca3af", "#2563eb", "#ffffff", "#2563eb", "#ffffff", "#ffffff", "#dc2626", "#fef2f2", "#047857", "rgba(0,0,0,.15)"],
-    chart("#6b7280", "#dc2626", "#16a34a", "#ea580c", "#ef4444", "#3b82f6", "#059669")) },
+    chart("#6b7280", "#dc2626", "#16a34a", "#ea580c", BAR_COLORS.today, BAR_COLORS.plan, BAR_COLORS.actual)) },
   { id: "oge-dark", name: "Dark", ja: "ダーク", ...pal("dark",
     ["#1e1e1e", "#2a2a2a", "#333333", "#444444", "#3a3a3a", "#e5e5e5", "#d4d4d4", "#a3a3a3", "#737373", "#7c9cff", "#111111", "#7c9cff", "#252525", "#2a2a2a", "#f87171", "#3b1d1d", "#86efac", "rgba(0,0,0,.5)"],
-    chart("#a3a3a3", "#f87171", "#4ade80", "#fb923c", "#f87171", "#60a5fa", "#4ade80")) },
+    chart("#a3a3a3", "#f87171", "#4ade80", "#fb923c", BAR_COLORS.today, BAR_COLORS.plan, BAR_COLORS.actual)) },
   { id: "oge-ivory", name: "Ivory (warm)", ja: "アイボリー", ...pal("light",
     ["#fffdf6", "#f7f1e3", "#efe6d2", "#dccfb4", "#e8dfcb", "#3b3227", "#4a3f32", "#6b5d4b", "#a39276", "#975a16", "#ffffff", "#975a16", "#fffdf6", "#fffaf0", "#b4442f", "#fbe9e4", "#6b8e23", "rgba(80,60,30,.18)"],
-    chart("#7a6a55", "#c0472f", "#5f8f3a", "#d0782a", "#d9534f", "#b7791f", "#5f8f3a")) },
+    chart("#7a6a55", "#c0472f", "#5f8f3a", "#d0782a", BAR_COLORS.today, BAR_COLORS.plan, BAR_COLORS.actual)) },
   { id: "oge-blue", name: "Blue", ja: "ブルー", ...pal("light",
     ["#f5f9ff", "#e8f0fc", "#d9e6f8", "#b9cde9", "#d4e1f3", "#102a43", "#243b53", "#486581", "#829ab1", "#1f6fd1", "#ffffff", "#1f6fd1", "#ffffff", "#f5f9ff", "#c53030", "#fde8e8", "#2f855a", "rgba(16,42,67,.18)"],
-    chart("#486581", "#d64545", "#2f9e6e", "#dd6b20", "#e53e3e", "#2f73c9", "#2f855a")) },
+    chart("#486581", "#d64545", "#2f9e6e", "#dd6b20", BAR_COLORS.today, BAR_COLORS.plan, BAR_COLORS.actual)) },
   { id: "gruvbox-dark", name: "Gruvbox dark", ...pal("dark",
     ["#1d2021", "#3c3836", "#504945", "#665c54", "#7c6f64", "#fbf1c7", "#ebdbb2", "#d5c4a1", "#928374", "#fabd2f", "#1d2021", "#83a598", "#282828", "#32302f", "#fb4934", "#3c1f1e", "#b8bb26", "rgba(0,0,0,.5)"],
     chart("#d5c4a1", "#ff6b5a", "#b8e04a", "#ffa040", "#ff5544", "#7fc4e8", "#b8e04a")) },
@@ -78,8 +83,8 @@ export const THEMES = [
     "--og-error-bg": "var(--background-secondary)", "--og-code": "var(--text-accent)", "--og-shadow": "rgba(0,0,0,.3)",
     "--tsg-not-started-fg-color": "var(--text-muted)", "--tsg-overdue-fg-color": "var(--color-red, #e5484d)",
     "--tsg-completed-fg-color": "var(--color-green, #3fb950)", "--tsg-completed-late-fg-color": "var(--color-orange, #f0883e)",
-    "--tsg-today-line-color": "var(--color-red, #e5484d)", "--tsg-chart-bar-color-1": "var(--color-blue, #4c8dff)",
-    "--tsg-chart-bar-color-2": "var(--color-green, #3fb950)",
+    "--tsg-today-line-color": BAR_COLORS.today, "--tsg-chart-bar-color-1": BAR_COLORS.plan,
+    "--tsg-chart-bar-color-2": BAR_COLORS.actual,
     "--tsg-header-color": "var(--background-secondary)", "--tsg-selection-color": "var(--background-modifier-hover)",
   } },
 ];
@@ -119,7 +124,7 @@ export function customCssTemplate() {
   return `/* OpenGantt custom CSS.
    Change any variable below, delete the ones you don't want to touch, then upload this file (or paste it into the
    settings). Set --og-scheme to "light" for a light background: it tunes the automatic task-name colours.
-   OpenGantt Enhanced adds --oge-* variables (holiday shading, selected row, progress bar); see README.
+   OpenGantt Enhanced adds --oge-* variables (holiday shading, selected row, progress, warnings); see README.
    You can also style the chart directly, e.g.  .epq-gantt-block .epq-bar-plan { rx: 2px; }  */
 .epq-gantt-block,
 .epq-overlay,

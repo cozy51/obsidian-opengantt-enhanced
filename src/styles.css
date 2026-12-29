@@ -39,9 +39,9 @@
   --tsg-overdue-fg-color: #ff6b5a;
   --tsg-completed-fg-color: #b8e04a;
   --tsg-completed-late-fg-color: #ffa040;
-  --tsg-today-line-color: #ff5544;
-  --tsg-chart-bar-color-1: #7fc4e8;   /* planned bars */
-  --tsg-chart-bar-color-2: #b8e04a;   /* actual bars */
+  --tsg-today-line-color: #e13d47;
+  --tsg-chart-bar-color-1: #90b5d2;   /* planned bars */
+  --tsg-chart-bar-color-2: #abd9b9;   /* actual bars */
   --tsg-chart-bar-accent-1: #2f8fc0;
   --tsg-chart-bar-accent-2: #6f9a12;
   --tsg-font-family: var(--font-interface, Inter, system-ui, "Segoe UI", sans-serif);
@@ -102,18 +102,18 @@
 .epq-gantt-legend-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .epq-gantt-legend-title { color: var(--og-accent); font-size: 12px; font-weight: 600; }
 .epq-gantt-legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* compact: only the bars; the rest of the key opens with the button at its end */
+.epq-gantt-legend:not(.is-detailed) .epq-lg-more { display: none; }
+.epq-gantt-legend .epq-lg-toggle { height: auto; padding: 1px 7px; border: 1px solid var(--og-line); border-radius: 4px; background: transparent; color: var(--og-fg-3); font-size: 11px; box-shadow: none; cursor: pointer; }
+.epq-gantt-legend .epq-lg-toggle:hover { background: var(--og-surface-2); }
 .epq-gantt-legend-note { margin-left: auto; color: var(--og-fg-3); }
 .epq-gantt-legend-note code { color: var(--og-code); background: transparent; padding: 0; }
 .epq-gantt-legend .sw { display: inline-block; width: 26px; height: 8px; border-radius: 3px; }
 .epq-gantt-legend .sw-plan { background: var(--tsg-chart-bar-color-1); }
-.epq-gantt-legend .sw-actual {
-  background: repeating-linear-gradient(135deg, var(--tsg-chart-bar-color-2) 0 3px, transparent 3px 7px);
-  box-shadow: inset 0 0 0 1px var(--tsg-chart-bar-color-2);
-}
-.epq-gantt-legend .sw-progress {
-  background: color-mix(in srgb, var(--oge-progress-color, var(--tsg-chart-bar-color-2)) 28%, transparent);
-  border: 2px dashed var(--oge-progress-color, var(--tsg-chart-bar-color-2));
-}
+.epq-gantt-legend .sw-actual { background: var(--tsg-chart-bar-color-2); }
+.epq-gantt-legend .sw-progress { background: linear-gradient(90deg, var(--oge-progress-color) 0 60%, var(--tsg-chart-bar-color-2) 60%); }
+.epq-gantt-legend .sw-alert { width: 12px; height: 12px; border-radius: 0; }
+.epq-gantt-legend .sw-alert svg { display: block; width: 12px; height: 12px; }
 .epq-gantt-legend .sw-marker { width: 2px; height: 12px; border-radius: 0; background: var(--tsg-in-progress-fg-color); }
 .epq-gantt-legend .sw-today { width: 2px; height: 12px; border-radius: 0; background: var(--tsg-today-line-color); }
 .epq-gantt-legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
@@ -229,12 +229,27 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
 .epq-bsvg { position: absolute; top: 0; z-index: 1; display: block; }
 .epq-grid { stroke: var(--tsg-separator-color); stroke-opacity: 0.45; stroke-width: 1; }
 .epq-rowhit { fill: transparent; }
-.epq-stripe { fill: var(--tsg-chart-bar-color-2); }
+.epq-stripe { fill: var(--oge-progress-color); }
 .epq-bar-plan { fill: var(--tsg-chart-bar-color-1); }
-.epq-bar-actual { stroke: var(--tsg-chart-bar-color-2); stroke-width: 1.5px; }
-.epq-bar-actual.is-solid { fill: var(--tsg-chart-bar-color-2); }
-.epq-bar-progress { fill: var(--oge-progress-color, var(--tsg-chart-bar-color-2)); fill-opacity: 0.28; stroke: var(--oge-progress-color, var(--tsg-chart-bar-color-2)); stroke-width: 2.5px; stroke-dasharray: 7 4; }
+/* planned light, actual lighter green on top of or under it, progress dark green inside the actual bar */
+.epq-bar-actual { fill: var(--tsg-chart-bar-color-2); }
+.epq-bar-progress { fill: var(--oge-progress-color); }
+.epq-bar-done { overflow: hidden; }
+.epq-bar-done, .epq-bar-stripes, .epq-bar-alert, .epq-alert-icon { pointer-events: none; }
+.epq-bar-stripes { fill-opacity: .3; }
+/* a task's own colour keeps the same order of light and dark */
+.epq-barg.has-color .epq-bar-plan { fill: var(--oge-task-color); }
+.epq-barg.has-color .epq-bar-actual { fill: color-mix(in srgb, var(--oge-task-color) 45%, #fff); }
+.epq-barg.has-color .epq-bar-progress { fill: color-mix(in srgb, var(--oge-task-color) 60%, #000); }
 .epq-bar-label { fill: var(--og-fg); font-size: 11px; font-weight: 700; dominant-baseline: central; pointer-events: none; }
+.epq-bar-label.is-inside { fill: #14241b; }
+.epq-bar-label.is-on-progress { fill: #fff; }
+.epq-bar-label.is-beside { paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 3px; stroke-linejoin: round; }
+/* warnings: an outline and an icon, so the bars keep their own colours */
+.epq-bar-alert { fill: none; stroke: var(--oge-delay-color); stroke-width: 2; }
+.epq-bar-alert.is-overdue { stroke: var(--oge-overdue-color); }
+.epq-alert-icon { fill: var(--oge-delay-color); paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 2px; stroke-linejoin: round; }
+.epq-alert-icon.is-overdue { fill: var(--oge-overdue-color); }
 .epq-weekend { fill: var(--tsg-foreground-color); fill-opacity: 0.05; pointer-events: none; }
 .epq-marker { stroke: var(--tsg-in-progress-fg-color); stroke-width: 1.5; stroke-dasharray: 5 3; pointer-events: none; }
 .epq-marker-mark { fill: var(--tsg-in-progress-fg-color); }
@@ -254,7 +269,7 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
   position: fixed;
   z-index: 60;
   display: none;
-  max-width: 300px;
+  max-width: 340px;
   padding: 8px 10px;
   border: 1px solid var(--og-accent);
   border-radius: 6px;
@@ -268,9 +283,14 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
 .epq-gantt-tooltip.is-visible { display: block; }
 .epq-gantt-tip-title { margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--og-accent); }
 .epq-gantt-tip-row { display: flex; gap: 8px; }
-.epq-gantt-tip-label { flex: 0 0 76px; color: var(--og-fg-3); }
-.epq-gantt-tip-label.is-plan { color: var(--tsg-chart-bar-color-1); }
-.epq-gantt-tip-label.is-actual { color: var(--tsg-chart-bar-color-2); }
+.epq-gantt-tip-label { flex: 0 0 104px; color: var(--og-fg-3); }
+/* a small swatch rather than coloured text: the bar colours are too light to read on a light tooltip */
+.epq-gantt-tip-label::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+.epq-gantt-tip-label.is-plan::before { background: var(--tsg-chart-bar-color-1); }
+.epq-gantt-tip-label.is-actual::before { background: var(--tsg-chart-bar-color-2); }
+.epq-gantt-tip-label.is-progress::before { background: var(--oge-progress-color); }
+.epq-gantt-tip-label.is-delay::before { background: var(--oge-delay-color); }
+.epq-gantt-tip-label.is-overdue::before { background: var(--oge-overdue-color); }
 .epq-gantt-tip-notes { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--og-surface-2); color: var(--og-fg-3); }
 
 /* Table column headings: drag to reorder, right-click for options */
@@ -504,6 +524,9 @@ body.epq-resizing, body.epq-resizing * { cursor: col-resize !important; user-sel
 /* ===== OpenGantt Enhanced ================================================================================== */
 @layer og-defaults {
 .epq-gantt-block {
+  --oge-progress-color: #26834d;   /* the finished part of an actual bar */
+  --oge-delay-color: #e5a23b;      /* started or finished late, or not started in time */
+  --oge-overdue-color: #d84a4a;    /* past the planned end and not finished */
   --oge-sat-bg: color-mix(in srgb, #3b82f6 10%, transparent);
   --oge-sun-bg: color-mix(in srgb, #ef4444 10%, transparent);
   --oge-holiday-bg: var(--oge-sun-bg);
