@@ -161,6 +161,27 @@ assert.deepEqual(overrun(task({ plan: ["2026-10-01", "2026-10-10"] }), today), {
   assert.deepEqual(taskAlerts(t, today, now).map((a) => a.id), ["overdue", "lateStart"]);
 }
 
+// ---- stacked: a plan without actual dates sits in the middle of its row, at the same height as the others
+{
+  const ts = buildTasks([
+    { label: "plan only", plan: ["2026-10-01", "2026-10-10"] },
+    { label: "progress only", plan: ["2026-10-01", "2026-10-10"], progress: 30 },
+    { label: "two plans", plan: [["2026-10-01", "2026-10-03"], ["2026-10-06", "2026-10-10"]] },
+    { label: "started", plan: ["2026-10-01", "2026-10-10"], fact: ["2026-10-02"] },
+    { label: "actual only", fact: ["2026-10-02", "2026-10-04"] },
+  ], today);
+  const at = (mode) => bodyBars(ts, makeAxis(ts, today, "day", 7), mode, readBlockOptions({}), today, { ...SIZE, barTop: 7 });
+  const l = barLanes("split", SIZE);
+  for (const b of at("split").filter((b) => b.kind === "plan")) {
+    assert.equal(b.h, l.plan.h);
+    if (b.row < 3) assert.ok(Math.abs(b.y + b.h / 2 - SIZE.rowH / 2) < 1e-9, `row ${b.row} centred`);
+    else assert.equal(b.y, l.plan.y, "above the actual bar");
+  }
+  assert.ok(at("split").filter((b) => b.kind === "actual").every((b) => b.y === l.actual.y));
+  const note = at("split").find((b) => b.kind === "note");
+  assert.ok(Math.abs(note.label.y - SIZE.rowH / 2) < 1e-9, "its number is level with the bar");
+}
+
 // ---- actual work not managed: never late or overdue, but everything entered still shows
 {
   const rows = [
