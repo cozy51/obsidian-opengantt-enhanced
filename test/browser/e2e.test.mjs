@@ -104,7 +104,7 @@ await test("renders both charts with Japanese UI", async () => {
   assert.ok(!bar.includes("Add task"));
   // the short legend, with the rest folded away
   const legend = page.locator(".epq-gantt-legend").first();
-  assert.deepEqual((await legend.innerText()).split(/\n+/).map((x) => x.trim()).filter(Boolean), ["予定", "実績", "進捗率", "遅延", "期限超過", "本日", "詳細"]);
+  assert.deepEqual((await legend.innerText()).split(/\n+/).map((x) => x.trim()).filter(Boolean), ["予定", "実績", "進捗率", "本日", "詳細"]);
   // header weekday in Japanese
   const head = await page.locator(".epq-gantt-block").first().locator(".epq-head").innerText();
   assert.match(head, /[月火水木金土日]/);
@@ -1243,7 +1243,7 @@ await test("Live Preview: clicking the empty space beside a chart doesn't reach 
 });
 
 // ---- planned, actual and progress ----------------------------------------------------------------------------------------
-const STATUS_NOTE = ["# 状況", "", "```gantt", "scale: day", "rows:",
+const STATUS_NOTE = ["# 状況", "", "```gantt", "scale: day", "trackActual: true", "rows:",
   "  - label: 進行中", "    plan: [2026-10-10, 2026-10-24]", "    fact: [2026-10-10]", "    progress: 60",
   "  - label: 完了", "    plan: [2026-10-01, 2026-10-07]", "    fact: [2026-10-01, 2026-10-07]",
   "  - label: 期限超過", "    plan: [2026-10-02, 2026-10-12]", "    fact: [2026-10-04]", "    progress: 50",
@@ -1400,6 +1400,50 @@ await test("bars still drag when stacked and overlaid; the number and the fill f
     assert.ok(Math.abs(Number(g.actual[0].done) - g.actual[0].w) < 0.6);
     await page.close();
   }
+});
+
+await test("actual work management: off by default without any warning, on per chart and per task", async () => {
+  const plain = STATUS_NOTE.replace("trackActual: true\n", "").replace("  - label: 進行中", "  # コメント\n  - label: 進行中");
+  const page = await open({ lang: "ja", note: plain, now: ON_15 });
+  const alerts = () => page.locator(".epq-bar-alert").evaluateAll((l) => l.map((e) => `${e.parentNode.querySelector(".epq-bar")?.dataset.task} ${/is-(\w+)/.exec(e.getAttribute("class"))[1]}`));
+  const legend = () => page.locator(".epq-gantt-legend").innerText();
+  const tip = async (id) => {
+    await page.mouse.move(2, 2);
+    await page.locator(`.epq-row[data-task="${id}"] .epq-nname`).hover();
+    await page.waitForSelector(".epq-gantt-tooltip.is-visible");
+    await settle(page);
+    return page.locator(".epq-gantt-tooltip.is-visible").innerText();
+  };
+  const dot = (id) => page.locator(`.epq-row[data-task="${id}"] .epq-sdot`).first().evaluate((e) => getComputedStyle(e).backgroundColor);
+  assert.deepEqual(await alerts(), []);
+  assert.ok(!/遅延|期限超過/.test(await legend()));
+  assert.equal((await geo(page, "r.2")).actual[0].text, "50%", "what was entered still shows");
+  assert.equal((await geo(page, "r.3")).plan[0].fill, "rgb(144, 181, 210)");
+  assert.equal(await dot("r.3"), await dot("r.6"), "same dot as a task without dates");
+  assert.ok(!/超過|実績/.test(await tip("r.3")));
+
+  // the switch in the ⋯ menu
+  await page.locator(".epq-more").first().click();
+  await page.locator(".menu .menu-item", { hasText: /^実績管理$/ }).click();
+  await page.waitForFunction(() => window.__note.includes("trackActual: true"));
+  await settle(page);
+  assert.equal(await note(page), plain.replace("scale: day\n", "scale: day\ntrackActual: true\n"), "one line, comments kept");
+  assert.deepEqual(await alerts(), ["r.2 overdue", "r.3 delay", "r.5 delay"]);
+  assert.ok(/遅延/.test(await legend()) && /期限超過/.test(await legend()));
+  assert.equal(await page.locator(".epq-alert-icon, .sw-alert svg").count(), 0);
+  assert.match(await tip("r.3"), /予定開始日を超過/);
+
+  // one task opts out
+  await page.mouse.move(2, 2);
+  await page.locator('rect.epq-bar-actual[data-task="r.2"]').dblclick();
+  await page.locator(".is-quick select").selectOption({ label: "実績管理なし" });
+  await page.locator(".is-quick button.mod-cta").click();
+  await page.waitForFunction(() => window.__note.includes("    trackActual: false"));
+  await settle(page);
+  assert.deepEqual(await alerts(), ["r.3 delay", "r.5 delay"]);
+  const text = await note(page);
+  assert.ok(text.includes("fact: [2026-10-04]") && text.includes("# コメント"));
+  await page.close();
 });
 
 await browser.close();

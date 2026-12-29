@@ -1,9 +1,9 @@
 import { Plugin, MarkdownRenderChild, Menu, Notice, Platform, normalizePath, parseYaml, setIcon, TFile } from "obsidian";
 import "./styles.css";
-import { buildTasks, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml, toDate, parseDuration } from "./model.js";
+import { buildTasks, applyTracking, readSwitch, readBlockOptions, todayUtc, visibleTasks, parentIds, planSegsOf, factSegsOf, normalizeYaml, toDate, parseDuration } from "./model.js";
 import { filterTasks, sortTasks, allTags } from "./arrange.js";
 import { nameColors } from "./tree-colors.js";
-import { tagColor, TAG_ICON_D, ALERT_ICON_D, makeAxis, freeSlots, PPD, DAY } from "./timeline.js";
+import { tagColor, TAG_ICON_D, makeAxis, freeSlots, PPD, DAY } from "./timeline.js";
 import { THEMES, DEFAULT_THEME, themeList, themeName, getTheme, schemeOf, customCssTemplate, installThemeStyles } from "./themes.js";
 import { h, svgNode } from "./dom.js";
 import { openDialog } from "./dialog.js";
@@ -231,12 +231,13 @@ class GanttBlock extends MarkdownRenderChild {
   }
 
   // Enhanced: planned and actual dates, progress, status and how far off the plan, always in the same order; what is not
-  // filled in reads "–".
+  // filled in reads "–" (or is left out when the task's actual work is not managed: a plan needs no empty lines).
   fillTooltip(tip, task) {
     tip.empty();
     tip.createDiv({ cls: "epq-gantt-tip-title", text: task.name });
+    const none = "–";
     const row = (label, value, cls = "") => {
-      if (!value) return;
+      if (!value || (value === none && !task.tracked)) return;
       const r = tip.createDiv({ cls: "epq-gantt-tip-row" });
       r.createSpan({ cls: `epq-gantt-tip-label ${cls}`, text: label });
       r.createSpan({ text: value });
@@ -244,7 +245,6 @@ class GanttBlock extends MarkdownRenderChild {
     const today = this.today;
     const plan = planSegsOf(task);
     const fact = factSegsOf(task);
-    const none = "–";
     const at = (d, timed) => `${fmtTip(d)}${timed ? ` ${fmtClock(d)}` : ""}`;
     const last = (segs) => segs.reduce((a, b) => (segStop(b) > segStop(a) ? b : a));
     row(t("tip.planStart"), plan.length ? at(plan[0].start, plan[0].timed) : none, "is-plan");
@@ -709,7 +709,7 @@ class GanttBlock extends MarkdownRenderChild {
     this.today = todayUtc();
     this.now = nowWall(); // wall clock (see datetime.js): open timed ranges run to it, the hour scale's "now" line
     this._offDay = null;
-    const tasks = buildTasks(doc.rows, this.today, null, [], 0, this.now);
+    const tasks = applyTracking(buildTasks(doc.rows, this.today, null, [], 0, this.now), opts.trackActual);
     const view = this.view();
     this.state = {
       scale: SCALES.includes(view.scale) ? view.scale : opts.scale,
@@ -1485,6 +1485,11 @@ class GanttBlock extends MarkdownRenderChild {
     this.syncButtons();
   }
 
+  // Enhanced: manage actual work on this chart (`trackActual` in its YAML; off = not written).
+  setTracking(on) {
+    return this.edit((c) => { if (on) c.opts.trackActual = true; else delete c.opts.trackActual; });
+  }
+
   setMode(mode) {
     this.state.mode = mode;
     this.view({ mode });
@@ -1644,6 +1649,10 @@ class GanttBlock extends MarkdownRenderChild {
       menu.addItem((it) => it.setTitle(t("free.copy")).setIcon("clipboard-copy").onClick(() => this.copyFreeSlots()));
       menu.addSeparator();
     }
+    menu.addItem((it) => {
+      it.setTitle(t("tk.title")).setIcon("clipboard-check").setChecked(this.opts.trackActual).onClick(() => this.setTracking(!this.opts.trackActual));
+      if (!this.editable) it.setDisabled(true);
+    });
     menu.addItem((it) => it.setTitle(t("ly.title")).setIcon("ruler").onClick(() => this.openLayoutSettings({ x: evt.clientX, y: evt.clientY })));
     if (this.layoutConfig().mode === "fixed") menu.addItem((it) => it.setTitle(t("ly.toAuto")).setIcon("fold-vertical").onClick(() => this.setLayout({ height: undefined, heightMode: "auto" })));
     menu.addSeparator();
@@ -1712,16 +1721,14 @@ class GanttBlock extends MarkdownRenderChild {
       const sw = it.createEl("i", { cls: swatchCls });
       if (style) sw.setAttr("style", style);
       it.createSpan({ text });
-      return it;
     };
 
     const bars = legend.createDiv({ cls: "epq-gantt-legend-group" });
     item(bars, "sw sw-plan", t("lg.planned"));
     item(bars, "sw sw-actual", t("lg.actual"));
     if (opts.progress) item(bars, "sw sw-progress", t("lg.progress"));
-    for (const level of ["delay", "overdue"]) {
-      item(bars, "sw sw-alert", t(`lg.${level}`)).querySelector(".sw").append(svgNode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="${ALERT_ICON_D}" fill-rule="evenodd" style="fill:var(--oge-${level}-color)"/></svg>`));
-    }
+    const tracked = this.tasks.some((x) => x.tracked); // warnings only exist where actual work is managed
+    if (tracked) for (const level of ["delay", "overdue"]) item(bars, `sw sw-alert is-${level}`, t(`lg.${level}`));
     item(bars, "sw sw-today", t("lg.today"));
     if (opts.markers?.length) item(bars, "sw sw-marker", t("lg.marker"));
 
@@ -1729,7 +1736,7 @@ class GanttBlock extends MarkdownRenderChild {
     const text = legend.createDiv({ cls: "epq-gantt-legend-group epq-lg-more" });
     text.createSpan({ cls: "epq-gantt-legend-title", text: t("lg.text") });
     for (const [st, v] of [["idle", "not-started"], ["progress", "in-progress"], ["overdue", "overdue"], ["done", "completed"], ["late", "completed-late"]]) {
-      item(text, "dot", t(`st.${st}`), `background:var(--tsg-${v}-fg-color)`);
+      if (tracked || (st !== "overdue" && st !== "late")) item(text, "dot", t(`st.${st}`), `background:var(--tsg-${v}-fg-color)`);
     }
 
     const s = this.plugin.state;
@@ -2056,6 +2063,10 @@ class GanttBlock extends MarkdownRenderChild {
       inputs.progress = pr.createEl("input", { type: "number", attr: { min: "0", max: "100", step: "5", placeholder: t("qe.auto") } });
       inputs.progress.value = row.progress === "" ? "" : String(parseFloat(row.progress) || 0);
       pr.createSpan({ text: "%" });
+      const tk = field(t("tk.title"));
+      inputs.track = tk.createEl("select", { attr: { "aria-label": t("tk.title") } });
+      for (const [v, label] of [["", t("tk.follow", { v: t(this.opts.trackActual ? "tk.stateOn" : "tk.stateOff") })], ["true", t("tk.on")], ["false", t("tk.off")]]) inputs.track.createEl("option", { value: v, text: label });
+      inputs.track.value = String(readSwitch(row.trackActual) ?? "");
       const cr = field(t("qe.color"));
       inputs.color = cr.createEl("input", { type: "color" });
       inputs.color.value = /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : "#4c8dff";
@@ -2110,6 +2121,7 @@ class GanttBlock extends MarkdownRenderChild {
       const pv = inputs.progress.value.trim();
       const before = row.progress === "" ? "" : String(parseFloat(row.progress) || 0);
       const color = inputs.colorOn.checked ? inputs.color.value : "";
+      const track = inputs.track.value;
       this.closePopover();
       this.edit((c) => {
         const r = this.rowOf(c, id);
@@ -2117,6 +2129,7 @@ class GanttBlock extends MarkdownRenderChild {
         if (planR) r.plan = planR;
         if (factR) r.fact = factR;
         if (pv !== before) r.progress = pv === "" ? "" : String(Math.max(0, Math.min(100, Math.round(Number(pv)))));
+        if (track !== String(readSwitch(row.trackActual) ?? "")) r.trackActual = track === "" ? "" : track === "true";
         if (color.toLowerCase() !== String(row.color).toLowerCase()) r.color = color;
       });
     };

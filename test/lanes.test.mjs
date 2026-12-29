@@ -1,8 +1,8 @@
 // Planned / actual / progress in one row: modes, layout, progress fill, warnings and differences from the plan.
 import assert from "node:assert/strict";
-import { buildTasks, readBlockOptions } from "../src/model.js";
+import { applyTracking, buildTasks, readBlockOptions } from "../src/model.js";
 import { barLanes, bothMode, endDiff, inkOn, INK_DARK, INK_LIGHT, overrun, parseColor, resolveMode, startDiff, taskAlerts, VIEW_MODES } from "../src/lanes.js";
-import { makeAxis, bodyBars, DAY } from "../src/timeline.js";
+import { makeAxis, bodyBars, taskStatus, DAY } from "../src/timeline.js";
 import { layoutChart, buildImageSvg } from "../src/export.js";
 import { buildColumns, cellText } from "../src/columns.js";
 
@@ -159,6 +159,34 @@ assert.deepEqual(overrun(task({ plan: ["2026-10-01", "2026-10-10"] }), today), {
   const [t] = buildTasks([{ label: "t", plan: ["2026-10-15 09:00", "2026-10-15 10:30"], fact: ["2026-10-15 09:20"] }], today, null, [], 0, now);
   assert.equal(startDiff(t), 20 * 60000);
   assert.deepEqual(taskAlerts(t, today, now).map((a) => a.id), ["overdue", "lateStart"]);
+}
+
+// ---- actual work not managed: never late or overdue, but everything entered still shows
+{
+  const rows = [
+    { label: "past", plan: ["2026-10-01", "2026-10-10"] },
+    { label: "running", plan: ["2026-10-01", "2026-10-10"], fact: ["2026-10-03"], progress: 40 },
+    { label: "done late", plan: ["2026-10-01", "2026-10-05"], fact: ["2026-10-02", "2026-10-08"] },
+    { label: "own on", plan: ["2026-10-01", "2026-10-10"], trackActual: true },
+    { label: "own off", plan: ["2026-10-01", "2026-10-10"], trackActual: false },
+  ];
+  const make = (on) => applyTracking(buildTasks(rows, today), on);
+  const status = (ts) => ts.map((t) => taskStatus(t, today));
+  assert.deepEqual(status(make(false)), ["idle", "progress", "done", "overdue", "idle"]);
+  assert.deepEqual(status(make(true)), ["overdue", "overdue", "late", "overdue", "idle"]);
+  assert.deepEqual(make(false).map((t) => taskAlerts(t, today).length > 0), [false, false, false, true, false]);
+  assert.deepEqual(overrun(make(false)[0], today), { start: 0, end: 0 });
+  assert.equal(make(false)[3].extra.trackActual, undefined, "not a custom column");
+  const off = make(false);
+  const bars = bodyBars(off, makeAxis(off, today, "day", 7), "split", readBlockOptions({}), today, { ...SIZE, barTop: 7 });
+  assert.deepEqual([...new Set(bars.filter((b) => b.alert).map((b) => b.row))], [3]);
+  const run = bars.find((b) => b.row === 1 && b.kind === "actual");
+  assert.ok(run.fill > 0 && run.label.text === "40%");
+  const variance = buildColumns(off).find((c) => c.id === "variance");
+  assert.deepEqual(off.slice(0, 3).map((t) => cellText(variance, t, { today, now: today })), ["–", "–", "+3 d"]);
+  const svg = (ts) => buildImageSvg(layoutChart({ tasks: ts, columns: [], scale: "day", mode: "split", opts: readBlockOptions({}), today }), {}).svg;
+  assert.ok(!svg(off.slice(0, 3)).includes("#d84a4a") && !svg(off.slice(0, 3)).includes("Overdue"));
+  assert.ok(svg(make(true)).includes("#d84a4a") && svg(make(true)).includes("Overdue"));
 }
 
 // ---- missing or unreadable dates don't break the drawing

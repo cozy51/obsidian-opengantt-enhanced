@@ -1,5 +1,5 @@
 // Draws the whole Gantt chart (table + timeline) with plain DOM/SVG. No third-party chart library.
-import { makeAxis, gapLabels, zigzagPath, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, tagLabels, tagColor, TAG_ICON_D, ALERT_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, taskStatus, headerShapes, bodyBars, markerDates, markerShapes, weekendSpans, daySpans, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths, WIDTH_LIMITS } from "./columns.js";
 import { planSegsOf, factSegsOf } from "./model.js";
 import { inkOn, INK_DARK, INK_LIGHT } from "./lanes.js";
@@ -314,11 +314,6 @@ function drawBar(bs, b, y0, { patternId, hatch }) {
   if (b.alert) {
     const o = svg("rect", { x: b.x, y, width: b.w, height: b.h, rx: b.rx, class: `epq-bar-alert is-${b.alert}` }, g);
     moves.push((x, w) => { o.setAttribute("x", x); o.setAttribute("width", w); });
-    if (b.iconX != null) {
-      const at = (x) => `translate(${x} ${y0 + b.iconY})`;
-      const ic = svg("path", { d: ALERT_ICON_D, transform: at(b.iconX), "fill-rule": "evenodd", class: `epq-alert-icon is-${b.alert}` }, g);
-      moves.push((x) => ic.setAttribute("transform", at(Math.max(0, x + b.iconX - b.x))));
-    }
   }
   return { g, rect, place: (x, w) => { for (const f of moves) f(x, w); } };
 }

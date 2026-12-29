@@ -67,6 +67,7 @@ export function endDiff(t) {
 // How long an unfinished (or unstarted) task is past its planned end (or start), in ms; 0 = not past it.
 const past = (at, timed, today, now) => Math.max(0, timed ? +now - +at : +today - +at);
 export function overrun(t, today, now = today) {
+  if (t.tracked === false) return { start: 0, end: 0 };
   const p = planSegsOf(t)[0];
   const e = latest(planSegsOf(t));
   const started = factSegsOf(t).length > 0;
@@ -79,8 +80,10 @@ export function overrun(t, today, now = today) {
 // What to warn about: [{ level: "overdue" | "delay", id }], the most serious first.
 //   overdue      the planned end has passed and the task is not finished
 //   notStarted   the planned start has passed and the task has not started
+// A task whose actual work is not managed (`trackActual`, see applyTracking in model.js) never gets one.
 //   lateStart / lateEnd   it started / finished later than planned
 export function taskAlerts(t, today, now = today) {
+  if (t.tracked === false) return [];
   const out = [];
   const o = overrun(t, today, now);
   if (o.end > 0) out.push({ level: "overdue", id: "overdue" });

@@ -11,7 +11,7 @@
 //
 // No DOM here, so it runs under Node tests.
 
-import { canonicalDoc, dumpYaml, fieldLines, rowLines, ROW_FIELDS, walkRows } from "./serialize.js";
+import { canonicalDoc, dumpYaml, scalar, fieldLines, rowLines, ROW_FIELDS, walkRows } from "./serialize.js";
 import { normalizeYaml } from "./model.js";
 
 const indentOf = (l) => l.length - l.trimStart().length;
@@ -277,6 +277,26 @@ function rebuildRows(lines, items, oldRows, newRows, rootDash) {
   return out;
 }
 
+// Set (or, with undefined, remove) one simple chart option such as `trackActual: true` in the text, touching only its line.
+function patchOption(oldText, key, value) {
+  const scan = scanDoc(String(oldText));
+  if (!scan) return null;
+  const lines = scan.lines.slice();
+  const indent = indentOf(lines[scan.rowsLine]);
+  const inRows = (i) => i >= scan.rowsLine && i < scan.regionEnd;
+  const at = lines.findIndex((l, i) => !inRows(i) && !isFiller(l) && indentOf(l) === indent && keyName(KEY_RE.exec(l)?.[1] ?? "") === key);
+  const line = value === undefined ? null : `${" ".repeat(indent)}${key}: ${scalar(value)}`;
+  if (at >= 0) {
+    const c = trailingComment(lines[at]);
+    lines.splice(at, 1, ...(line == null ? [] : [c ? `${line}  ${c}` : line]));
+  } else if (line != null) {
+    let to = scan.rowsLine;
+    while (to > 0 && isFiller(lines[to - 1])) to--;
+    lines.splice(to, 0, line);
+  }
+  return lines.join(scan.eol);
+}
+
 // oldText: the block's YAML as it is in the note. next: the edited canonical document (rows tagged by canonWithIds
 // and changed with serialize.ops, or untagged). parse: the YAML reader (Obsidian's parseYaml in the plugin).
 // -> { text, exact } where exact = false means the layout could not be kept and the block was rewritten.
@@ -287,6 +307,15 @@ export function patchSource(oldText, next, parse) {
   try { old = read(oldText); } catch { return fallback(); }
   if (!rowsAlign(old)) return fallback();
   const oldCanon = canonWithIds(old);
+  if (same(oldCanon.rows, next.rows) && same(oldCanon.markers, next.markers)) {
+    const changed = [...new Set([...Object.keys(oldCanon.opts), ...Object.keys(next.opts)])].filter((k) => !same(oldCanon.opts[k] ?? null, next.opts[k] ?? null));
+    if (changed.length === 1 && typeof (next.opts[changed[0]] ?? "") !== "object") {
+      const text = patchOption(oldText, changed[0], next.opts[changed[0]]);
+      try {
+        if (text != null && same(canonicalDoc(read(text)), JSON.parse(stableJson(next)))) return { text, exact: true };
+      } catch { /* fall through */ }
+    }
+  }
   if (!same(oldCanon.opts, next.opts) || !same(oldCanon.markers, next.markers)) return fallback();
   if (same(oldCanon.rows, next.rows)) return { text: oldText, exact: true };
 

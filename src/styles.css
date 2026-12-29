@@ -112,8 +112,8 @@
 .epq-gantt-legend .sw-plan { background: var(--tsg-chart-bar-color-1); }
 .epq-gantt-legend .sw-actual { background: var(--tsg-chart-bar-color-2); }
 .epq-gantt-legend .sw-progress { background: linear-gradient(90deg, var(--oge-progress-color) 0 60%, var(--tsg-chart-bar-color-2) 60%); }
-.epq-gantt-legend .sw-alert { width: 12px; height: 12px; border-radius: 0; }
-.epq-gantt-legend .sw-alert svg { display: block; width: 12px; height: 12px; }
+.epq-gantt-legend .sw-alert { height: 10px; box-sizing: border-box; border: 2px solid var(--oge-delay-color); background: var(--tsg-chart-bar-color-2); }
+.epq-gantt-legend .sw-alert.is-overdue { border-color: var(--oge-overdue-color); }
 .epq-gantt-legend .sw-marker { width: 2px; height: 12px; border-radius: 0; background: var(--tsg-in-progress-fg-color); }
 .epq-gantt-legend .sw-today { width: 2px; height: 12px; border-radius: 0; background: var(--tsg-today-line-color); }
 .epq-gantt-legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
@@ -235,7 +235,7 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
 .epq-bar-actual { fill: var(--tsg-chart-bar-color-2); }
 .epq-bar-progress { fill: var(--oge-progress-color); }
 .epq-bar-done { overflow: hidden; }
-.epq-bar-done, .epq-bar-stripes, .epq-bar-alert, .epq-alert-icon { pointer-events: none; }
+.epq-bar-done, .epq-bar-stripes, .epq-bar-alert { pointer-events: none; }
 .epq-bar-stripes { fill-opacity: .3; }
 /* a task's own colour keeps the same order of light and dark */
 .epq-barg.has-color .epq-bar-plan { fill: var(--oge-task-color); }
@@ -245,11 +245,9 @@ body.epq-panning, body.epq-hscrolling { user-select: none; -webkit-user-select: 
 .epq-bar-label.is-inside { fill: #14241b; }
 .epq-bar-label.is-on-progress { fill: #fff; }
 .epq-bar-label.is-beside { paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 3px; stroke-linejoin: round; }
-/* warnings: an outline and an icon, so the bars keep their own colours */
+/* warnings: an outline, so the bars keep their own colours */
 .epq-bar-alert { fill: none; stroke: var(--oge-delay-color); stroke-width: 2; }
 .epq-bar-alert.is-overdue { stroke: var(--oge-overdue-color); }
-.epq-alert-icon { fill: var(--oge-delay-color); paint-order: stroke; stroke: var(--tsg-background-color); stroke-width: 2px; stroke-linejoin: round; }
-.epq-alert-icon.is-overdue { fill: var(--oge-overdue-color); }
 .epq-weekend { fill: var(--tsg-foreground-color); fill-opacity: 0.05; pointer-events: none; }
 .epq-marker { stroke: var(--tsg-in-progress-fg-color); stroke-width: 1.5; stroke-dasharray: 5 3; pointer-events: none; }
 .epq-marker-mark { fill: var(--tsg-in-progress-fg-color); }

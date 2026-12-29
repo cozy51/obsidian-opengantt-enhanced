@@ -40,7 +40,7 @@ export function varianceDays(t, today) {
   if (!t.datePlannedEnd) return null;
   if (t.timed) return null; // timed tasks: see varianceMs
   if (t.dateActualStart && !t.factOpen) return Math.round((t.dateActualEnd - t.datePlannedEnd) / DAY);
-  if (today > t.datePlannedEnd) return Math.round((today - t.datePlannedEnd) / DAY);
+  if (t.tracked !== false && today > t.datePlannedEnd) return Math.round((today - t.datePlannedEnd) / DAY);
   return null;
 }
 
@@ -48,7 +48,7 @@ export function varianceDays(t, today) {
 export function varianceMs(t, now) {
   if (!t.datePlannedEnd || !t.timed) return null;
   if (t.dateActualStart && !t.factOpen) return t.factStop - t.planStop;
-  if (+now >= t.planStop) return +now - t.planStop;
+  if (t.tracked !== false && +now >= t.planStop) return +now - t.planStop;
   return null;
 }
 

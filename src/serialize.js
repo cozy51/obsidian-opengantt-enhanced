@@ -10,8 +10,8 @@
 
 import { isRangeList, readTags } from "./model.js";
 
-const KNOWN_ROW = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag"]);
-const OPT_ORDER = ["title", "scale", "mode", "height", "maxHeight", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns", "timeStep", "snap", "workingHours", "freeTime"];
+const KNOWN_ROW = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag", "trackActual"]);
+const OPT_ORDER = ["title", "scale", "mode", "trackActual", "height", "maxHeight", "padding", "hatch", "progress", "weekends", "tagLabels", "nameColors", "sort", "collapsed", "table", "columns", "timeStep", "snap", "workingHours", "freeTime"];
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const plain = (v) => {
@@ -38,6 +38,7 @@ export function canonicalRow(row) {
     progress: row.progress == null ? "" : String(row.progress),
     color: row.color == null ? "" : String(row.color),
     tags: readTags(row),
+    trackActual: plain(row.trackActual) ?? "", // "" = as the chart
     notes: row.notes == null ? "" : String(row.notes),
     extra,
     children: Array.isArray(row.children) ? row.children.filter((c) => c && typeof c === "object").map(canonicalRow) : [],
@@ -61,7 +62,7 @@ export function canonicalDoc(raw) {
   return { opts, markers, rows };
 }
 
-export const emptyRow = (label = "New task") => ({ label, plan: [], fact: [], progress: "", color: "", tags: [], notes: "", extra: {}, children: [] });
+export const emptyRow = (label = "New task") => ({ label, plan: [], fact: [], progress: "", color: "", tags: [], trackActual: "", notes: "", extra: {}, children: [] });
 
 // ---- writing YAML ------------------------------------------------------------------------------------------------
 
@@ -133,7 +134,7 @@ function emitMap(obj, indent, lines) {
 
 // The fields every canonical row has, in the order they are written. fieldLines() writes one of them (at key indent
 // `p`), or nothing when it is empty; OpenGantt Enhanced uses it to change a single line of hand-written YAML.
-export const ROW_FIELDS = ["label", "plan", "fact", "progress", "color", "tags", "notes"];
+export const ROW_FIELDS = ["label", "plan", "fact", "progress", "color", "tags", "trackActual", "notes"];
 export function fieldLines(row, f, p) {
   const sub = [];
   const pad = " ".repeat(p);
@@ -149,6 +150,7 @@ export function fieldLines(row, f, p) {
     }
   } else if (f === "color") { if (row.color) emit("color", row.color, p, sub); }
   else if (f === "tags") { if (row.tags?.length) sub.push(`${pad}tags: ${flowList(row.tags)}`); }
+  else if (f === "trackActual") { if (row.trackActual !== "") emit("trackActual", row.trackActual, p, sub); }
   else if (f === "notes") { if (row.notes) emit("notes", row.notes, p, sub); }
   return sub;
 }

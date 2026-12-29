@@ -113,3 +113,31 @@ markers:
   assert.equal(r.text, SRC);
 }
 console.log("patch ok");
+
+// actual-work switch on the chart and on a task: one line each, everything else (comments too) as it was
+{
+  const c = canon(SRC);
+  c.opts.trackActual = true;
+  const on = patchSource(SRC, c, parse);
+  assert.deepEqual([on.exact, on.text], [true, SRC.replace("mode: both\n", "mode: both\ntrackActual: true\n")]);
+  const back = canon(on.text);
+  delete back.opts.trackActual;
+  assert.deepEqual(patchSource(on.text, back, parse), { text: SRC, exact: true });
+  // a chart that starts with its rows, and one that writes the option after them, with a comment
+  const bare = "rows:\n  - label: a # x\n";
+  const b = canon(bare); b.opts.trackActual = true;
+  assert.equal(patchSource(bare, b, parse).text, `trackActual: true\n${bare}`);
+  const after = `${bare}trackActual: false  # later\n`;
+  const d = canon(after); d.opts.trackActual = true;
+  assert.equal(patchSource(after, d, parse).text, `${bare}trackActual: true  # later\n`);
+
+  const t = canon(SRC);
+  rowAt(t.rows, [0]).trackActual = false;
+  const r = patchSource(SRC, t, parse);
+  assert.equal(r.exact, true);
+  assert.equal(r.text, SRC.replace("# first pass\n", "# first pass\n    trackActual: false\n"));
+  const u = canon(r.text);
+  rowAt(u.rows, [0]).trackActual = "";
+  assert.deepEqual(patchSource(r.text, u, parse), { text: SRC, exact: true });
+}
+console.log("tracking switch ok");
