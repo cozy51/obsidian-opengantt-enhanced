@@ -199,7 +199,7 @@ function rollUp(parent, kids, today, now = today) {
 }
 
 // Row keys the chart already uses. Any other scalar key becomes a custom table column.
-const KNOWN_KEYS = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag"]);
+const KNOWN_KEYS = new Set(["label", "plan", "fact", "children", "notes", "progress", "color", "tags", "tag", "trackActual"]);
 
 function extraText(v) {
   if (v == null) return null;
@@ -229,6 +229,19 @@ export function todayUtc(now = new Date()) {
 }
 
 // `now` (wall clock, see datetime.js) is what open timed ranges run to; it defaults to the start of `today`.
+// Enhanced: `trackActual: true | false`, on the chart (default false) or on a task. null = not set, or unreadable.
+export function readSwitch(v) {
+  const s = String(v ?? "").trim();
+  return /^(true|yes|on)$/i.test(s) ? true : /^(false|no|off)$/i.test(s) ? false : null;
+}
+
+// Whether each task's actual work is managed: its own setting, else the chart's. A task that is not is never late or
+// overdue (see taskStatus and taskAlerts); its actual dates and progress still show.
+export function applyTracking(tasks, chartOn) {
+  for (const t of tasks) t.tracked = t.trackSet ?? !!chartOn;
+  return tasks;
+}
+
 export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], depth = 0, now = null) {
   if (now == null) now = +today === +todayUtc() ? nowWall() : today;
   rows.forEach((row, i) => {
@@ -245,6 +258,7 @@ export function buildTasks(rows, today = todayUtc(), parentId = null, out = [], 
       planSegs: planSegments(row.plan),
       factSegs: factSegments(row.fact, today, now),
       progressSet: readProgress(row.progress),
+      trackSet: readSwitch(row.trackActual), // Enhanced: true / false on the task, null = as the chart
       color: readColor(row.color),
       tags: readTags(row),
       localizedNames: { en: name },
@@ -385,6 +399,7 @@ export function readBlockOptions(doc) {
   const title = doc.title != null && String(doc.title).trim() ? String(doc.title).trim() : null;
   return {
     scale, mode, modeSet, height, heightSet, maxHeight, padding, hatch: doc.hatch === true, // stripes over the solid actual bar, only when asked for
+    trackActual: readSwitch(doc.trackActual) === true, // Enhanced: compare the actual dates with the plan (warnings)
     progress: doc.progress !== false, editable: doc.editable === true, collapsed, weekends: doc.weekends === true, markers: readMarkers(doc.markers),
     // how the table colours task names: a family colour per branch, by status, or not at all
     nameColors: ["tree", "status", "none"].includes(doc.nameColors) ? doc.nameColors : "tree",

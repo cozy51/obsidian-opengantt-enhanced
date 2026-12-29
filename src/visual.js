@@ -12,7 +12,7 @@
 // notes, custom fields, and nesting. Options the editor does not know are kept as they are.
 import { h, clear } from "./dom.js";
 import { canonicalDoc, dumpYaml, emptyRow, ops, rowAt, walkRows } from "./serialize.js";
-import { parseDuration, readBlockOptions } from "./model.js";
+import { parseDuration, readBlockOptions, readSwitch } from "./model.js";
 import { parseSpan, durationText, MINUTE } from "./datetime.js";
 import { FREE_CHOICES } from "./sample.js";
 import { buildColumns, humanize } from "./columns.js";
@@ -152,6 +152,7 @@ export function createVisualEditor({ parse, setText }) {
         field(tr("ve.sortBy"), select([["", tr("sp.original")], ["name", tr("col.name")], ...colChoices], sortSpec?.key ?? "", (v) => setOpt("sort", v ? `${v}${sortSpec?.dir === "desc" ? " desc" : ""}` : "", ""))),
         field(tr("ve.sortOrder"), select([["asc", tr("sp.asc")], ["desc", tr("sp.desc")]], sortSpec?.dir ?? "asc", (v) => { if (sortSpec) setOpt("sort", `${sortSpec.key}${v === "desc" ? " desc" : ""}`, ""); }))),
       h("div", { class: "epq-vis-checks" },
+        check(tr("ve.track"), readSwitch(o.trackActual), (v) => setOpt("trackActual", v, false)),
         check(tr("ve.hatch"), o.hatch ?? DEFAULTS.hatch, (v) => setOpt("hatch", v, false)),
         check(tr("ve.progressBars"), o.progress ?? DEFAULTS.progress, (v) => setOpt("progress", v, true)),
         check(tr("ve.weekends"), o.weekends, (v) => setOpt("weekends", v, false)),
@@ -260,6 +261,7 @@ export function createVisualEditor({ parse, setText }) {
       h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.actual") }), rangesEditor(row, "fact")),
       h("div", { class: "epq-vis-grid" },
         field(tr("ve.progress"), text(row.progress, (v) => { row.progress = v.trim(); commit(); }, { placeholder: tr("ve.progressPh") }), tr("ve.progressHint")),
+        field(tr("tk.title"), select([["", tr("ve.trackFollow")], ["true", tr("tk.on")], ["false", tr("tk.off")]], String(readSwitch(row.trackActual) ?? ""), (v) => { row.trackActual = v === "" ? "" : v === "true"; commit(); })),
         field(tr("ve.barColor"), h("div", { class: "epq-vis-colorrow" }, picker, colorText, btn(tr("ve.clear"), tr("ve.clearTip"), () => { row.color = ""; commit({ structural: true }); })))),
       h("div", { class: "epq-vis-block" }, h("div", { class: "epq-vis-label", text: tr("ve.tags") }), tagsEditor(row)),
       field(tr("ve.notes"), h("textarea", { rows: 3, value: row.notes, "aria-label": tr("ve.notes"), oninput: (e) => { row.notes = e.target.value; commit(); } })),

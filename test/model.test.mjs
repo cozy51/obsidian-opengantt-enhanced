@@ -26,9 +26,9 @@ assert.equal(t[3].datePlannedStart, null);
 assert.equal(iso(t[4].datePlannedEnd), "2027-01-18");            // single plan date = same-day end
 assert.equal(new Set(t.map((x) => x.id)).size, t.length);        // ids unique
 
-assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", modeSet: false, height: 520, heightSet: false, maxHeight: null, padding: 7, hatch: false, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+assert.deepEqual(readBlockOptions({}), { scale: "day", mode: "both", modeSet: false, height: 520, heightSet: false, maxHeight: null, padding: 7, hatch: false, trackActual: false, progress: true, editable: false, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
 assert.deepEqual(readBlockOptions({ scale: "week", mode: "plan", height: 9999, editable: true }),
-  { scale: "week", mode: "planned", modeSet: true, height: 1600, heightSet: true, maxHeight: null, padding: 7, hatch: false, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
+  { scale: "week", mode: "planned", modeSet: true, height: 1600, heightSet: true, maxHeight: null, padding: 7, hatch: false, trackActual: false, progress: true, editable: true, collapsed: false, weekends: false, markers: [], nameColors: "tree", tagLabels: true, sort: null, columns: null, table: null, title: null, time: {} });
 for (const mode of ["split", "overlay", "both"]) assert.deepEqual([readBlockOptions({ mode }).mode, readBlockOptions({ mode }).modeSet], [mode, true]);
 assert.equal(readBlockOptions({ hatch: true }).hatch, true);
 console.log("model tests passed");

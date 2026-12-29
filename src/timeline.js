@@ -411,7 +411,9 @@ export function daySpans(axis, { saturday = true, sunday = true, holidays = null
 // Which colour the task's name takes (matches the legend's "Task text").
 // Enhanced: a task whose plan ends at a time of day is overdue from that moment (`now`), not from the next day.
 export function taskStatus(t, today, now = today) {
-  if (t.dateActualStart && !t.factOpen) {
+  const finished = t.dateActualStart && !t.factOpen;
+  if (t.tracked === false) return finished ? "done" : t.dateActualStart ? "progress" : "idle"; // not held against the plan
+  if (finished) {
     if (t.planStop != null && t.factStop != null) return t.factStop > t.planStop ? "late" : "done";
     return t.datePlannedEnd && t.dateActualEnd > t.datePlannedEnd ? "late" : "done";
   }
@@ -502,14 +504,12 @@ export function headerShapes(axis, headH, pick) {
 // Progress as a number: at most this size (px), smaller in a thin bar, never below MIN.
 const PCT_PX = 11;
 const PCT_MIN_PX = 8;
-export const ALERT_W = 12; // the warning icon
-const ALERT_GAP = 2;
 
 // Every bar for a list of rows, in row-relative coordinates: `row` is the index into `tasks`, `y` is measured from the
 // top of that row. Besides its box a bar can carry
 //   fill    px from its left edge filled with the progress colour (a share of the bar's length, not a date)
 //   label   the progress number { text, x, y, w, px, inside }: in the middle of the bar, or beside it when it is too short
-//   alert   "delay" | "overdue": outlined in the warning colour; the first such bar also has iconX, iconY
+//   alert   "delay" | "overdue": outlined in the warning colour
 // A task with progress but no actual dates has no actual bar; it gets a { kind: "note" } entry holding only the label.
 export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius = null, barH = rowH - barTop * 2, planH, actualH, gap, now = today }) {
   const out = [];
@@ -527,11 +527,6 @@ export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius 
     const alert = taskAlerts(t, today, now)[0];
     const flagged = !alert ? [] : facts.length ? facts : mine.filter(() => mode !== "actual");
     for (const b of flagged) b.alert = alert.level;
-    if (flagged.length) {
-      const b = flagged[0];
-      b.iconX = Math.max(0, b.x - ALERT_W - ALERT_GAP);
-      b.iconY = b.y + b.h / 2 - ALERT_W / 2;
-    }
 
     // Progress: this share of the actual bars' whole length, from the left (across the ranges when there are several).
     if (pct != null) {
@@ -542,7 +537,7 @@ export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius 
       const text = `${pct}%`;
       const beside = (after, before, lane) => {
         const w = text.length * PCT_PX * 0.66;
-        const x = after + 5 + w <= axis.width ? after + 5 : Math.max(0, before - 5 - w - (alert ? ALERT_W + ALERT_GAP : 0));
+        const x = after + 5 + w <= axis.width ? after + 5 : Math.max(0, before - 5 - w);
         return { text, x, y: lane.y + lane.h / 2, w, px: PCT_PX, inside: false };
       };
       if (facts.length) {
@@ -565,7 +560,7 @@ export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius 
 }
 
 // The outer edges of a bar with everything drawn beside it.
-const barStart = (b) => Math.min(b.x, b.iconX ?? b.x, b.label && !b.label.inside ? b.label.x : b.x);
+const barStart = (b) => Math.min(b.x, b.label && !b.label.inside ? b.label.x : b.x);
 const barEnd = (b) => Math.max(b.x + b.w, b.label && !b.label.inside ? b.label.x + b.label.w : -Infinity);
 
 // ---- Tag labels --------------------------------------------------------------------------------------------------------
@@ -573,8 +568,6 @@ const barEnd = (b) => Math.max(b.x + b.w, b.label && !b.label.inside ? b.label.x
 // quiet enough not to compete with the bars. The full list is in the tooltip.
 export const TAG_ICON_D = "M1.5 1.5h4.6l4.4 4.4a1 1 0 0 1 0 1.4L7.3 10.5a1 1 0 0 1-1.4 0L1.5 6.1zM4.2 3.4a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z";
 export const TAG_ICON_W = 13;
-// Warning triangle with "!", 12 x 12.
-export const ALERT_ICON_D = "M6 .8 11.6 11H.4zM5.4 4.2v3.6h1.2V4.2zM5.4 8.6v1.2h1.2V8.6z";
 
 // A tag's own hue, the same everywhere for the same word.
 export function tagHue(tag) {

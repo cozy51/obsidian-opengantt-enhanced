@@ -3,7 +3,7 @@
 //
 // The whole chart is laid out here (no scrolling, no viewport), using the same axis and bar geometry as the
 // live chart (see timeline.js), so what you print is what you see.
-import { makeAxis, gapLabels, zigzagPath, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, tagLabels, tagColor, TAG_ICON_D, ALERT_ICON_D, DAY } from "./timeline.js";
+import { makeAxis, gapLabels, zigzagPath, headerShapes, bodyBars, taskStatus, markerDates, markerShapes, weekendSpans, tagLabels, tagColor, TAG_ICON_D, DAY } from "./timeline.js";
 import { cellText, columnWidths } from "./columns.js";
 import { nameColors } from "./tree-colors.js";
 import { BAR_COLORS } from "./themes.js";
@@ -116,20 +116,21 @@ function legendItems(model) {
     { kind: "actual", text: tr("lg.actual") },
   ];
   if (model.opts.progress) items.push({ kind: "progress", text: tr("lg.progress") });
-  items.push({ kind: "delay", text: tr("lg.delay") }, { kind: "overdue", text: tr("lg.overdue") });
+  const tracked = model.tasks.some((t) => t.tracked !== false); // warnings only exist where actual work is managed
+  if (tracked) items.push({ kind: "delay", text: tr("lg.delay") }, { kind: "overdue", text: tr("lg.overdue") });
   items.push({ kind: "today", text: tr("lg.today") });
   if (model.opts.markers?.length) items.push({ kind: "marker", text: tr("lg.markerShort") });
   items.push(
     { kind: "dot", status: "idle", text: tr("st.idle") },
     { kind: "dot", status: "progress", text: tr("st.progress") },
-    { kind: "dot", status: "overdue", text: tr("st.overdue") },
+    ...(tracked ? [{ kind: "dot", status: "overdue", text: tr("st.overdue") }] : []),
     { kind: "dot", status: "done", text: tr("st.done") },
-    { kind: "dot", status: "late", text: tr("st.late") },
+    ...(tracked ? [{ kind: "dot", status: "late", text: tr("st.late") }] : []),
   );
   return items;
 }
 
-const SWATCH_W = { plan: 26, actual: 26, progress: 26, delay: 12, overdue: 12, today: 2, marker: 2, dot: 9 };
+const SWATCH_W = { plan: 26, actual: 26, progress: 26, delay: 26, overdue: 26, today: 2, marker: 2, dot: 9 };
 
 // Flows the legend onto as many lines as needed for `width`.
 export function legendLayout(model, width, measure = estimate) {
@@ -212,7 +213,6 @@ function barSvg(b, y0, axisW, T, { hatch }) {
     }
     if (b.alert) out.push(`<rect ${geo} fill="none" stroke="${T[b.alert]}" stroke-width="2"/>`);
   }
-  if (b.alert && b.iconX != null && w > 0) out.push(`<path transform="translate(${n(b.iconX)} ${n(y0 + b.iconY)})" d="${ALERT_ICON_D}" fill-rule="evenodd" fill="${T[b.alert]}" stroke="${T.bg}" stroke-width="2" stroke-linejoin="round" paint-order="stroke"/>`);
   if (lab && !lab.inside && lab.x >= 0 && lab.x <= axisW) out.push(text(lab.x, y0 + lab.y, T.fg, ` stroke="${T.bg}" stroke-width="3" stroke-linejoin="round" paint-order="stroke"`));
   return out.join("");
 }
@@ -388,7 +388,7 @@ export function renderSvg(model, o = {}) {
       if (it.kind === "plan") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.plan}"/>`;
       else if (it.kind === "actual") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.actual}"/>`;
       else if (it.kind === "progress") shape = `<rect x="${it.x}" y="${cy - 4}" width="${sw}" height="8" rx="3" fill="${T.actual}"/><rect x="${it.x}" y="${cy - 4}" width="${n(sw * 0.6)}" height="8" rx="3" fill="${T.progress}"/>`;
-      else if (it.kind === "delay" || it.kind === "overdue") shape = `<path transform="translate(${it.x} ${cy - 6})" d="${ALERT_ICON_D}" fill-rule="evenodd" fill="${T[it.kind]}"/>`;
+      else if (it.kind === "delay" || it.kind === "overdue") shape = `<rect x="${it.x + 1}" y="${cy - 4}" width="${sw - 2}" height="8" rx="3" fill="${T.actual}" stroke="${T[it.kind]}" stroke-width="2"/>`;
       else if (it.kind === "marker") shape = `<rect x="${it.x}" y="${cy - 6}" width="2" height="12" fill="${T.accent}"/>`;
       else if (it.kind === "today") shape = `<rect x="${it.x}" y="${cy - 6}" width="2" height="12" fill="${T.today}"/>`;
       else shape = `<circle cx="${it.x + 4.5}" cy="${cy}" r="4.5" fill="${T.status[it.status]}"/>`;
