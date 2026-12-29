@@ -1269,6 +1269,9 @@ await test("planned above actual by default; progress fills the entered share; w
   const [run, done, over, idle, zero, full, none] = at;
   assert.ok(run.plan[0].b <= run.actual[0].y + 0.01 && run.plan[0].h < run.actual[0].h, "planned above, a little thinner");
   assert.equal(run.plan[0].fill, "rgb(52, 120, 197)");
+  const todo = await geo(page, "r.3");
+  assert.equal(todo.actual.length, 0);
+  assert.ok(Math.abs((todo.plan[0].y + todo.plan[0].b) - (todo.row.y + todo.row.b)) <= 2, "nothing actual: the plan is in the middle of the row");
   assert.equal(run.actual[0].fill, "rgb(171, 217, 185)");
   for (const g of at) for (const b of [...g.plan, ...g.actual]) assert.ok(b.y >= g.row.y - 0.5 && b.b <= g.row.b + 0.5, "inside its row");
   for (const [g, p] of [[run, 60], [over, 50], [full, 100]]) {

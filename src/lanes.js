@@ -5,7 +5,7 @@ import { segStop, dayOf, DAY, MINUTE } from "./datetime.js";
 
 // ---- Display modes ---------------------------------------------------------------------------------------------------
 //   planned / actual: only those bars
-//   split:            planned on top, actual below it, in the same row
+//   split:            planned on top, actual below it, in the same row; a plan without actual dates in the middle
 //   overlay:          the (thinner) actual bar in front of the planned one
 // "both" is the old name for planned + actual; it means one of the last two, whichever the settings prefer.
 export const VIEW_MODES = ["planned", "actual", "split", "overlay"];
@@ -26,22 +26,22 @@ export const LANE_DEFAULTS = { planH: 12, actualH: 18, gap: 2 };
 
 // { plan: { y, h }, actual: { y, h } }, measured from the top of the row. Whatever the sizes asked for, the bars stay
 // inside the row (so the table and the timeline can never drift apart), and in overlay the plan always shows around the
-// actual bar.
+// actual bar. `planOnly`: where the plan goes when the task has no actual dates, so that this shows at a glance.
 export function barLanes(mode, { rowH, barH, planH = LANE_DEFAULTS.planH, actualH = LANE_DEFAULTS.actualH, gap = LANE_DEFAULTS.gap }) {
   const room = rowH - 4;
   const mid = (h) => ({ y: (rowH - h) / 2, h });
   const single = Math.min(room, barH);
-  if (mode === "planned" || mode === "actual") return { plan: mid(single), actual: mid(single) };
+  if (mode === "planned" || mode === "actual") return { plan: mid(single), actual: mid(single), planOnly: mid(single) };
   if (mode === "overlay") {
     const edge = Math.max(2, Math.min(4, single * 0.18));
-    return { plan: mid(single), actual: mid(Math.max(2, Math.min(actualH, single - edge * 2))) };
+    return { plan: mid(single), actual: mid(Math.max(2, Math.min(actualH, single - edge * 2))), planOnly: mid(single) };
   }
   const k = Math.min(1, room / (planH + gap + actualH));
   const p = planH * k;
   const a = actualH * k;
   const g = gap * k;
   const top = (rowH - p - g - a) / 2;
-  return { plan: { y: top, h: p }, actual: { y: top + p + g, h: a } };
+  return { plan: { y: top, h: p }, actual: { y: top + p + g, h: a }, planOnly: mid(p) };
 }
 
 // ---- Against the plan ------------------------------------------------------------------------------------------------

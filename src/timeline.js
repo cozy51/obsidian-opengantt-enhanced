@@ -513,9 +513,11 @@ const PCT_MIN_PX = 8;
 // A task with progress but no actual dates has no actual bar; it gets a { kind: "note" } entry holding only the label.
 export function bodyBars(tasks, axis, mode, opts, today, { rowH, barTop, radius = null, barH = rowH - barTop * 2, planH, actualH, gap, now = today }) {
   const out = [];
-  const lanes = barLanes(mode, { rowH, barH, planH, actualH, gap });
+  const both = barLanes(mode, { rowH, barH, planH, actualH, gap });
+  const planOnly = { ...both, plan: both.planOnly };
   const showPct = opts.progress && opts.progressText !== false;
   tasks.forEach((t, row) => {
+    const lanes = factSegsOf(t).length ? both : planOnly;
     const pct = opts.progress ? t.progress : null;
     const mine = barsFor(t, axis, mode, opts, today).map((b) => {
       const lane = lanes[b.kind];
