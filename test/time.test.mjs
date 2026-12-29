@@ -217,7 +217,7 @@ for (const kind of ["image", "print"]) {
   const svg = kind === "print" ? buildPrintPages(model, { orientation: "landscape", uid: "t" }).join("") : buildImageSvg(model, { theme: "light", uid: "t" }).svg;
   assert.ok(!svg.includes("#f59e0b") && !svg.includes("Early marker"), kind);
   assert.ok(!/<(?:rect|line)[^>]* x1?="-/.test(svg), `${kind}: nothing left of the axis`);
-  assert.equal((svg.match(/<rect[^>]*rx="[^"]*" fill="#90b5d2"/g) ?? []).length >= 2, true, "the bars in view are drawn");
+  assert.equal((svg.match(/<rect[^>]*rx="[^"]*" fill="#3478c5"/g) ?? []).length >= 2, true, "the bars in view are drawn");
 }
 // tick interval
 for (const step of [5, 10, 15, 30, 60]) {

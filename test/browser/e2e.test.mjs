@@ -1268,7 +1268,7 @@ await test("planned above actual by default; progress fills the entered share; w
   for (let i = 0; i < 7; i++) at.push(await geo(page, `r.${i}`));
   const [run, done, over, idle, zero, full, none] = at;
   assert.ok(run.plan[0].b <= run.actual[0].y + 0.01 && run.plan[0].h < run.actual[0].h, "planned above, a little thinner");
-  assert.equal(run.plan[0].fill, "rgb(144, 181, 210)");
+  assert.equal(run.plan[0].fill, "rgb(52, 120, 197)");
   assert.equal(run.actual[0].fill, "rgb(171, 217, 185)");
   for (const g of at) for (const b of [...g.plan, ...g.actual]) assert.ok(b.y >= g.row.y - 0.5 && b.b <= g.row.b + 0.5, "inside its row");
   for (const [g, p] of [[run, 60], [over, 50], [full, 100]]) {
@@ -1418,7 +1418,7 @@ await test("actual work management: off by default without any warning, on per c
   assert.deepEqual(await alerts(), []);
   assert.ok(!/遅延|期限超過/.test(await legend()));
   assert.equal((await geo(page, "r.2")).actual[0].text, "50%", "what was entered still shows");
-  assert.equal((await geo(page, "r.3")).plan[0].fill, "rgb(144, 181, 210)");
+  assert.equal((await geo(page, "r.3")).plan[0].fill, "rgb(52, 120, 197)");
   assert.equal(await dot("r.3"), await dot("r.6"), "same dot as a task without dates");
   assert.ok(!/超過|実績/.test(await tip("r.3")));
 

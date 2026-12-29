@@ -218,7 +218,7 @@ assert.deepEqual(parseColor("#fff"), [255, 255, 255]);
   const tasks = buildTasks([{ label: "a", plan: ["2026-10-01", "2026-10-10"], fact: ["2026-10-02"], progress: 60 }], today);
   const make = (doc, o) => buildImageSvg(layoutChart({ tasks, columns: [], scale: "day", mode: "split", opts: readBlockOptions(doc), today, sizes: { ...SIZE } }), o).svg;
   const svg = make({}, {});
-  for (const c of ["#90b5d2", "#abd9b9", "#26834d", "#d84a4a", "#e13d47", "60%"]) assert.ok(svg.includes(c), c);
+  for (const c of ["#3478c5", "#abd9b9", "#26834d", "#d84a4a", "#e13d47", "60%"]) assert.ok(svg.includes(c), c);
   assert.ok(!svg.includes("<pattern"));
   assert.ok(make({ hatch: true }, {}).includes("<pattern"));
   const own = make({}, { colors: { progress: "#123456" } });

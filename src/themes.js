@@ -25,7 +25,7 @@ const pal = (scheme, [bg, surface, surface2, line, line2, fg, fg2, fg3, muted, a
 
 // Enhanced: the bars' own colours (planned, actual, progress inside the actual bar) and the today line, shared by the
 // default preset and the Enhanced ones. The original themes keep their own; their progress is a darker actual bar.
-export const BAR_COLORS = { plan: "#90b5d2", actual: "#abd9b9", progress: "#26834d", delay: "#e5a23b", overdue: "#d84a4a", today: "#e13d47" };
+export const BAR_COLORS = { plan: "#3478c5", actual: "#abd9b9", progress: "#26834d", delay: "#e5a23b", overdue: "#d84a4a", today: "#e13d47" };
 
 // chart colours: not started, overdue, completed, completed late, today line, planned bar, actual bar
 const chart = (idle, overdue, done, late, today, bar1, bar2) => ({
