@@ -884,7 +884,8 @@ await test("Shift+wheel, touchpad swipe and dragging the empty timeline scroll s
 });
 
 await test("no horizontal scrollbar when everything fits", async () => {
-  const page = await open({ note: chartNote(2, { span: 2, first: "2026-12-17", extra: "padding: 1\n" }) });
+  // the timeline reaches to today, so with a moving clock the chart would outgrow its width some day
+  const page = await open({ now: "2026-12-18T09:00:00", note: chartNote(2, { span: 2, first: "2026-12-17", extra: "padding: 1\n" }) });
   await settle(page);
   const g = await geom(page);
   assert.equal(g.maxLeft, 0);
