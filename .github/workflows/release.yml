@@ -1,9 +1,12 @@
 name: Release
 
-# Push a tag equal to the version in manifest.json (for example 1.0.0) to publish a release with the three files
-# Obsidian and BRAT install: main.js, manifest.json and styles.css. Nothing is published if any check fails.
+# Publishes a release with the three files Obsidian and BRAT install: main.js, manifest.json and styles.css.
+# BRAT only sees GitHub releases, and only updates when the release version goes up. So a push to main whose
+# manifest.json version has no release yet publishes it (and creates the tag); other pushes to main do nothing.
+# Pushing a tag equal to the version, or running this by hand, also works. Nothing is published if any check fails.
 on:
   push:
+    branches: [main]
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
@@ -16,11 +19,45 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  # Which version this run is for, and whether there is anything to publish.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          tag="$REQUESTED"
+          publish=true
+          if [ -z "$tag" ]; then
+            tag=$(node -p "require('./manifest.json').version")
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag is already released; nothing to publish"
+              publish=false
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+      TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,5 +95,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" main.js manifest.json styles.css --clobber
           else
-            gh release create "$TAG" main.js manifest.json styles.css --title "OpenGantt Enhanced $TAG" --notes "$notes"
+            gh release create "$TAG" main.js manifest.json styles.css --target "$GITHUB_SHA" --title "OpenGantt Enhanced $TAG" --notes "$notes"
           fi

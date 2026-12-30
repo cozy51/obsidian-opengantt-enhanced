@@ -127,6 +127,9 @@ Obsidian のノートに書いた YAML からガントチャートを描くプ�
 2. BRAT の設定 → **Add Beta plugin** に `cozy51/obsidian-opengantt-enhanced` を入力。
 3. 設定 → コミュニティプラグインで **OpenGantt Enhanced** を有効化。
 
+**更新**：コマンドパレットで BRAT の「Check for updates to all beta plugins and UPDATE」を実行します。BRAT の設定で起動時の自動更新をオンにしておくと、Obsidian の起動時に更新されます。
+バージョンを固定（Frozen）して追加した場合は更新されません。手動で入れた場合も、上の手順で BRAT に追加すると以後は BRAT で更新できます（設定は残ります）。
+
 ### 手動
 1. [Releases](https://github.com/cozy51/obsidian-opengantt-enhanced/releases) から `main.js` `manifest.json` `styles.css` をダウンロード。
 2. `<Vault>/.obsidian/plugins/opengantt-enhanced/` に置く。
@@ -282,8 +285,8 @@ npm run test:e2e  # Chromium 上の E2E テスト（Obsidian の代替スタブ�
 npm run build -- "/path/to/vault"   # ビルドして Vault に直接インストール
 ```
 
-- `npm run check`：package.json / manifest.json / versions.json の整合チェック。
-- リリース：`package.json` と `manifest.json` の version、`versions.json`、`CHANGELOG.md` を更新し、同じ番号のタグ（例 `1.0.1`）を push すると GitHub Actions がテスト・ビルドして Release を作成します。
+- `npm run check`：package.json / manifest.json / versions.json / CHANGELOG.md の整合チェック。
+- リリース：`package.json` と `manifest.json` の version、`versions.json`、`CHANGELOG.md` を更新して `main` にマージすると、GitHub Actions がテスト・ビルドしてタグと Release を作成します（同じ番号のタグの push や手動実行でも可）。version を上げない変更は公開されず、BRAT にも届きません。
 
 詳しい構成は [CLAUDE.md](CLAUDE.md) を参照してください。
 

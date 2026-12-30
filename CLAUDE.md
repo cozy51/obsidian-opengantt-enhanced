@@ -28,5 +28,5 @@ Obsidian プラグイン。OpenGantt（upstream: https://github.com/jebbycodes/O
 - ` ```gantt ` の YAML 書式・未知キーの保持・ブロック外を変更しないことを崩さない。
 - 新しい UI 文字列は i18n.js へ。YAML キーは翻訳しない。
 - リスナーは `registerDomEvent` / 自前で解除。`onunload` で DOM・style 要素・タイマーを片付ける。
-- リリース：version を package.json / manifest.json / versions.json / CHANGELOG.md で揃え、同じ番号のタグを push（`.github/workflows/release.yml`）。
+- リリース：version を package.json / manifest.json / versions.json / CHANGELOG.md で揃えて `main` にマージすると自動で公開される（`.github/workflows/release.yml`。同じ番号のタグの push・手動実行でも可）。BRAT は Release の番号で更新を判定するため、利用者に届けたい変更では必ず version を上げる。
 - 実機（Obsidian）で確認していないことを確認済みと書かない。

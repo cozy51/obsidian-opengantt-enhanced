@@ -29,7 +29,7 @@ editing directly on the chart, and Obsidian theme support**.
 
 ## Install
 
-**BRAT**: install "Obsidian42 - BRAT", choose *Add Beta plugin* and enter `cozy51/obsidian-opengantt-enhanced`, then enable **OpenGantt Enhanced**.
+**BRAT**: install "Obsidian42 - BRAT", choose *Add Beta plugin* and enter `cozy51/obsidian-opengantt-enhanced`, then enable **OpenGantt Enhanced**. To update, run BRAT's *Check for updates to all beta plugins and UPDATE* command, or turn on auto-update at startup in BRAT's settings. A plugin added with a frozen version is not updated. If you installed manually, adding the repository to BRAT lets BRAT update it from then on (settings are kept).
 
 **Manually**: download `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/cozy51/obsidian-opengantt-enhanced/releases) into `<vault>/.obsidian/plugins/opengantt-enhanced/` and enable the plugin.
 
@@ -151,7 +151,7 @@ npm run build
 npm run test:e2e
 ```
 
-`npm run test:e2e` drives the real plugin code in Chromium against a stand-in for Obsidian's API; it is not a test inside Obsidian. Releases: bump `package.json`, `manifest.json`, `versions.json` and `CHANGELOG.md`, then push a tag equal to the version (e.g. `1.0.1`). See [CLAUDE.md](CLAUDE.md).
+`npm run test:e2e` drives the real plugin code in Chromium against a stand-in for Obsidian's API; it is not a test inside Obsidian. Releases: bump `package.json`, `manifest.json`, `versions.json` and `CHANGELOG.md`, then merge to `main`: GitHub Actions tests, builds and publishes the tag and release (pushing a matching tag or running the workflow by hand also works). Changes without a version bump are not published, so BRAT does not see them. See [CLAUDE.md](CLAUDE.md).
 
 The standalone web/desktop app of the original (`app/`, `src-tauri/`) is not maintained in this fork.
 
