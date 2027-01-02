@@ -1015,6 +1015,46 @@ await test("scroll position: kept on edit, re-render and full screen; a new scal
   await page.close();
 });
 
+// Obsidian takes what is scrolled out of sight out of the page and puts the same elements back later.
+await test("scrolled out of the note and back: same height and position, no redraw; drawn off the page at the right height", async () => {
+  const page = await open({ now: BEFORE_BUILD });
+  const r = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const block = window.__plugin.blocks.values().next().value;
+    const el = block.containerEl;
+    const sc = () => el.querySelector(".epq-chart");
+    await wait(200);
+    sc().scrollLeft = 120;
+    await wait(200);
+    const before = { left: sc().scrollLeft, h: block.blockEl.offsetHeight };
+    let draws = 0;
+    const draw = block.draw;
+    block.draw = function (...a) { draws++; return draw.apply(this, a); };
+    const away = async (fn) => { const ph = document.createElement("div"); el.replaceWith(ph); await wait(250); fn?.(); ph.replaceWith(el); };
+    await away();
+    const at = block.blockEl.offsetHeight;
+    await wait(300);
+    const back = { left: sc().scrollLeft, h: block.blockEl.offsetHeight, at, draws };
+    await away(() => block.draw()); // e.g. a setting changed meanwhile
+    const at2 = block.blockEl.offsetHeight;
+    await wait(300);
+    const redrawn = { left: sc().scrollLeft, h: at2, draws };
+    // full screen ends while the note has taken the chart's place out of the page
+    block.setExpanded(true);
+    await wait(100);
+    await away(() => block.setExpanded(false));
+    await wait(300);
+    return { before, back, redrawn, kept: el.contains(block.blockEl), left: sc().scrollLeft, saved: block.scrollPos.left };
+  });
+  assert.equal(r.before.left, 120);
+  assert.deepEqual(r.back, { left: 120, h: r.before.h, at: r.before.h, draws: 0 });
+  assert.deepEqual(r.redrawn, { left: 120, h: r.before.h, draws: 1 });
+  assert.ok(r.kept, "the chart is back in its place");
+  assert.equal(r.left, 120);
+  assert.equal(r.saved, 120);
+  await page.close();
+});
+
 await test("two charts in one note keep separate heights and scroll positions", async () => {
   const two = chartNote(3, { span: 200 }) + "\n\n" + "```gantt\nrows:\n  - label: B\n    plan: [2026-12-01, 300d]\n```\n";
   const page = await open({ note: two });

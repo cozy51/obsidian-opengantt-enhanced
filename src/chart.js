@@ -825,7 +825,10 @@ export function drawChart(host, ctx) {
     : null;
   const time = makeTrack("is-time", () => {
     const left = pane.pinned ? leftW : 0;
-    return { left, track: scroller.clientWidth - left, view: scroller.clientWidth - left, content: scroller.scrollWidth - left, pos: scroller.scrollLeft };
+    // not laid out yet (drawn before it is put in the note): go by the expected width, so the bar doesn't come later
+    const view = (scroller.clientWidth || hostW) - left;
+    const content = (scroller.clientWidth ? scroller.scrollWidth : totalW) - left;
+    return { left, track: view, view, content, pos: scroller.scrollLeft };
   }, (v) => { scroller.scrollLeft = v; });
   const syncBars = () => {
     const a = info ? info.update() : false;
@@ -945,6 +948,11 @@ export function drawChart(host, ctx) {
 
   // Where to start: as it was; else around a given moment (a new scale keeps the same dates in view); else today
   // in the middle (the hour scale: the first task, when "now" is on another day).
+  // Obsidian takes what is scrolled out of sight out of the page and puts the same elements back later. Without a
+  // layout there is no size to go by, and the scroll positions are lost: `away` until it is back, then restore `last`.
+  let away = !host.clientWidth;
+  let last = null;
+  const remember = () => { last = { left: scroller.scrollLeft, top: scroller.scrollTop }; };
   const apply = () => {
     if (keep) {
       scroller.scrollLeft = Number.isFinite(keep.t) ? Math.round(axis.x(keep.t) + base) : keep.left;
@@ -959,6 +967,7 @@ export function drawChart(host, ctx) {
       scroller.scrollLeft = !pane.pinned && want < leftW / 2 ? 0 : Math.max(0, want);
       scroller.scrollTop = keepTop;
     }
+    if (host.clientWidth) remember();
     syncBars();
     placeSplit();
   };
@@ -967,6 +976,8 @@ export function drawChart(host, ctx) {
   disposers.push(() => cancelAnimationFrame(raf));
   let frame = 0;
   scroller.addEventListener("scroll", () => {
+    if (away || !host.clientWidth) return; // the reset that comes with leaving the page
+    remember();
     time.update();
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; report(); });
@@ -977,9 +988,15 @@ export function drawChart(host, ctx) {
   if (win.ResizeObserver) {
     let lastW = hostW;
     const ro = new win.ResizeObserver(() => {
+      const w = host.clientWidth;
+      if (!w) { away = true; return; }
+      if (away) {
+        away = false;
+        if (last) { scroller.scrollLeft = last.left; scroller.scrollTop = last.top; }
+        else apply();
+      }
       syncBars();
       placeSplit();
-      const w = host.clientWidth;
       if (Math.abs(w - lastW) > 1) { lastW = w; ctx.onWidthChange?.(w); }
     });
     ro.observe(host);
