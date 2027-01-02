@@ -165,7 +165,7 @@ class GanttBlock extends MarkdownRenderChild {
       block.addClass("is-expanded");
     } else {
       block.removeClass("is-expanded");
-      if (this.placeholderEl?.isConnected) this.placeholderEl.replaceWith(block);
+      if (this.placeholderEl?.parentNode) this.placeholderEl.replaceWith(block); // also while scrolled out of the page
       else block.remove();
       this.placeholderEl = null;
     }
@@ -179,7 +179,7 @@ class GanttBlock extends MarkdownRenderChild {
   collapseExpanded() {
     if (!this.blockEl || !this.isFull()) return;
     this.blockEl.removeClass("is-expanded");
-    if (this.placeholderEl?.isConnected) this.placeholderEl.replaceWith(this.blockEl);
+    if (this.placeholderEl?.parentNode) this.placeholderEl.replaceWith(this.blockEl);
     else this.blockEl.remove();
     this.placeholderEl = null;
   }
@@ -588,6 +588,11 @@ class GanttBlock extends MarkdownRenderChild {
       }
       this.holidayMap = holidays;
       const editable = this.editable;
+      // Out of the page (scrolled out of sight, or not put into the note yet) there is no width to measure: use the
+      // last known one, and the remembered position, so nothing changes size or place when the chart comes into view.
+      const width = this.hostEl.clientWidth;
+      if (width) { this.hostW = width; if (!this.isFull()) this.plugin.lastHostW = width; }
+      else if (!scrollToToday && centerTime == null) scroll = scroll ?? this.scrollPos ?? null;
       const result = drawChart(this.hostEl, {
         tasks: this.visible,
         collapsed: this.collapsed,
@@ -614,7 +619,7 @@ class GanttBlock extends MarkdownRenderChild {
         centerTime,
         // Enhanced: scrolling and the panes (see viewport.js)
         scrollerMax: plan.scroller,
-        hostWidth: this.hostEl.clientWidth,
+        hostWidth: width || this.hostW || this.plugin.lastHostW || 0,
         pinNames: st.pinNames !== false,
         infoW: this.infoW ?? null,
         infoX: this.scrollPos?.info ?? 0,
